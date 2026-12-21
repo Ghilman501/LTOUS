@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import {
   Upload, Download, Sparkle, ChartLine, Cpu, Target, Crosshair, Database,
-  Anchor, Export, MagnifyingGlass, Gear, Share, ChatCircle, FileVideo, Clock, Trash
+  Anchor, Export, MagnifyingGlass, Gear, Share, ChatCircle, FileVideo, Clock, Trash, Play
 } from '@phosphor-icons/react';
 
 import { toast } from 'sonner';
@@ -37,6 +37,7 @@ export default function Dashboard() {
   const [videoFile, setVideoFile] = useState(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
   const [videoId, setVideoId] = useState(null);
+  const [totalFrames, setTotalFrames] = useState(600);
   const [showTelemetry, setShowTelemetry] = useState(false);
   const [telemetryData, setTelemetryData] = useState(null);
   const [chartData, setChartData] = useState(null);
@@ -52,6 +53,8 @@ export default function Dashboard() {
   const [videos, setVideos] = useState([]);
   const [videosLoading, setVideosLoading] = useState(false);
   const [videoThumbnails, setVideoThumbnails] = useState({});
+  const [showSavePrompt, setShowSavePrompt] = useState(false);
+  const [pendingVideo, setPendingVideo] = useState(null);
 
   const mockTelemetry = useMemo(() => {
     return {
@@ -112,6 +115,59 @@ export default function Dashboard() {
       }
     }
     setVideoThumbnails(newThumbnails);
+  };
+
+  const loadVideoFromStream = async (video) => {
+    try {
+      const res = await axios.get(`${API}/videos/${video.video_id}/stream`, {
+        withCredentials: true,
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(res.data);
+      setVideoFile(video.filename);
+      setVideoPreviewUrl(url);
+      setVideoId(video.video_id);
+      setProcessing(false);
+      setTotalFrames(600);
+      setFrameRange([0, 600]);
+      setCurrentFrame(120);
+      setPendingVideo(null);
+    } catch (_) {
+      toast.error('Failed to load video');
+      setPendingVideo(null);
+    }
+  };
+
+  const handleLibraryVideoClick = (video) => {
+    if (videoFile && video.video_id !== videoId) {
+      setPendingVideo(video);
+      setShowSavePrompt(true);
+    } else {
+      loadVideoFromStream(video);
+    }
+  };
+
+  const confirmSwitchVideo = () => {
+    if (videoPreviewUrl) {
+      URL.revokeObjectURL(videoPreviewUrl);
+    }
+    loadVideoFromStream(pendingVideo);
+    setShowSavePrompt(false);
+  };
+
+  const discardCurrentVideo = () => {
+    if (videoPreviewUrl) {
+      URL.revokeObjectURL(videoPreviewUrl);
+    }
+    setVideoFile(null);
+    setVideoPreviewUrl(null);
+    setVideoId(null);
+    setProcessing(false);
+    setFrameRange([0, 600]);
+    setCurrentFrame(120);
+    setTotalFrames(600);
+    setPendingVideo(null);
+    setShowSavePrompt(false);
   };
 
   const handleVideoUpload = async (e) => {
@@ -329,6 +385,13 @@ export default function Dashboard() {
                     autoPlay
                     muted
                   />
+                  <button
+                    onClick={() => navigate(`/analysis?video=${videoId}`)}
+                    className="absolute bottom-6 right-6 z-20 flex items-center gap-2 px-4 py-2 rounded-full bg-black/70 backdrop-blur-md text-white hover:bg-white/10 border border-white/20 transition-colors"
+                  >
+                    <Play size={14} weight="bold" />
+                    Analyze Telemetry
+                  </button>
                   {processing && (
                     <>
                       {/* Active Bounding Box */}
@@ -401,19 +464,19 @@ export default function Dashboard() {
                     value={frameRange}
                     onValueChange={setFrameRange}
                     min={0}
-                    max={600}
+                    max={totalFrames}
                     step={1}
                     minStepsBetweenThumbs={10}
                   />
                   <div
                     className="absolute top-1 -translate-x-1/2 pointer-events-none"
-                    style={{ left: `${(currentFrame / 600) * 100}%` }}
+                    style={{ left: `${(currentFrame / totalFrames) * 100}%` }}
                   >
                     <div className="w-0.5 h-5 bg-white" />
                   </div>
                 </div>
                 <div className="mt-3 flex items-center justify-between text-[10px] font-mono text-white/40">
-                  <span>0</span><span>150</span><span>300</span><span>450</span><span>600</span>
+                  <span>0</span><span>{Math.floor(totalFrames / 4)}</span><span>{Math.floor(totalFrames / 2)}</span><span>{Math.floor(totalFrames * 0.75)}</span><span>{totalFrames}</span>
                 </div>
               </div>
             )}
@@ -432,7 +495,7 @@ export default function Dashboard() {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {videos.map((video) => (
                   <div key={video.video_id} className="rounded-xl border border-white/10 p-4 bg-black/30 hover:border-[#FF2E63]/50 transition-colors">
-                    <div className="relative h-32 rounded-lg overflow-hidden bg-white/10 mb-3">
+                    <div className="relative h-32 rounded-lg overflow-hidden bg-white/10 mb-3 cursor-pointer" onClick={() => handleLibraryVideoClick(video)}>
                       {videoThumbnails[video.video_id] ? (
                         <img
                           src={videoThumbnails[video.video_id]}
@@ -448,20 +511,20 @@ export default function Dashboard() {
                         {video.status?.toUpperCase()}
                       </div>
                     </div>
-                    <div className="font-bold text-white text-sm truncate" title={video.filename}>{video.filename}</div>
+                    <div className="font-bold text-white text-sm truncate cursor-pointer" title={video.filename} onClick={(e) => { e.stopPropagation(); handleLibraryVideoClick(video); }}>{video.filename}</div>
                     <div className="text-xs text-white/40 mt-1 font-mono">
                       <Clock size={12} weight="bold" />{' '}
                       {new Date(video.upload_time).toLocaleString()}
                     </div>
                     <div className="mt-3 flex gap-2">
                       <button
-                        onClick={() => navigate(`/stabilize?video=${video.video_id}`)}
+                        onClick={(e) => { e.stopPropagation(); navigate(`/stabilize?video=${video.video_id}`); }}
                         className="flex-1 py-2 rounded-lg bg-[#FF2E63] text-white text-xs font-bold hover:bg-[#FF2E63]/90 transition-colors"
                       >
                         Stabilize
                       </button>
                       <button
-                        onClick={() => navigate(`/analysis?video=${video.video_id}`)}
+                        onClick={(e) => { e.stopPropagation(); navigate(`/analysis?video=${video.video_id}`); }}
                         className="flex-1 py-2 rounded-lg border border-white/15 text-white/70 text-xs font-medium hover:bg-white/10 transition-colors"
                       >
                         Analyze
@@ -617,6 +680,40 @@ export default function Dashboard() {
                 </div>
               </div>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Save / Discard Prompt */}
+      <Dialog open={showSavePrompt} onOpenChange={setShowSavePrompt}>
+        <DialogContent
+          className="max-w-md border-none p-0 bg-transparent shadow-none"
+          data-testid="save-prompt-modal"
+        >
+          <div className="rounded-3xl border border-white/10 p-8" style={{ background: 'rgba(14,14,14,0.92)', backdropFilter: 'blur(24px)', boxShadow: '0 0 60px rgba(255,46,99,0.25)' }}>
+            <DialogHeader className="text-left">
+              <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// SAVE CHANGES</div>
+              <DialogTitle className="text-white text-3xl font-black tracking-tight">
+                Save current video?
+              </DialogTitle>
+              <DialogDescription className="text-white/60 mt-1">
+                You have an active video loaded. Save it to your library before switching to <span className="font-mono text-white">{pendingVideo?.filename}</span>?
+              </DialogDescription>
+            </DialogHeader>
+            <div className="mt-8 flex gap-3">
+              <button
+                onClick={discardCurrentVideo}
+                className="flex-1 py-3 rounded-xl bg-white/5 text-white/60 hover:bg-white/10 hover:text-white transition-colors font-semibold text-sm"
+              >
+                Discard
+              </button>
+              <button
+                onClick={confirmSwitchVideo}
+                className="flex-1 py-3 rounded-xl bg-[#FF2E63] text-white hover:bg-[#FF2E63]/90 transition-colors font-semibold text-sm"
+              >
+                Save & Switch
+              </button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

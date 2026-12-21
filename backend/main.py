@@ -23,6 +23,7 @@ from auth import (
 from database import Base, engine, get_db
 from models import User, Video, VideoStatus
 from pipeline_service import run_ltous_pipeline
+from telemetry import router as telemetry_router
 from videos import router as videos_router
 
 load_dotenv()
@@ -55,6 +56,7 @@ app.add_middleware(
 )
 
 app.include_router(videos_router)
+app.include_router(telemetry_router)
 
 
 class RegisterPayload(BaseModel):
@@ -295,7 +297,20 @@ async def process_pipeline(
         strength=strength,
         confidence_threshold=confidence_threshold,
         iou_threshold=iou_threshold,
+        user_id=current_user.id,
+        video_id=pipeline_video_id,
     )
+
+    # Update video status to completed after pipeline runs
+    if pipeline_video_id:
+        video_record = (
+            db.query(Video)
+            .filter(Video.video_id == pipeline_video_id, Video.user_id == current_user.id)
+            .first()
+        )
+        if video_record:
+            video_record.status = VideoStatus.completed
+            db.commit()
 
     return {
         "status": "processing_started",
