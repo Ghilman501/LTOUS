@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
@@ -38,6 +38,8 @@ export default function Dashboard() {
   const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
   const [videoId, setVideoId] = useState(null);
   const [totalFrames, setTotalFrames] = useState(600);
+  const [currentFrame, setCurrentFrame] = useState(0);
+  const [videoRef, setVideoRef] = useState(null);
   const [showTelemetry, setShowTelemetry] = useState(false);
   const [telemetryData, setTelemetryData] = useState(null);
   const [chartData, setChartData] = useState(null);
@@ -379,11 +381,27 @@ export default function Dashboard() {
               ) : (
                 <div className="relative w-full h-full">
                   <video
+                    ref={(el) => setVideoRef(el)}
                     src={videoPreviewUrl}
                     className="w-full h-full object-cover"
                     controls
                     autoPlay
                     muted
+                    onLoadedMetadata={() => {
+                      if (videoRef) {
+                        const duration = videoRef.duration;
+                        const estimatedFrames = Math.max(Math.round(duration * 30), 1);
+                        setTotalFrames(estimatedFrames);
+                        setCurrentFrame(0);
+                      }
+                    }}
+                    onTimeUpdate={() => {
+                      if (videoRef && totalFrames > 0) {
+                        const progress = videoRef.currentTime / videoRef.duration;
+                        const frame = Math.round(progress * (totalFrames - 1));
+                        setCurrentFrame(frame);
+                      }
+                    }}
                   />
                   <button
                     onClick={() => navigate(`/analysis?video=${videoId}`)}
@@ -444,10 +462,9 @@ export default function Dashboard() {
                   <div className="flex items-center gap-3">
                     <div className="text-xs font-mono tracking-widest text-[#FF2E63]">// FRAMES</div>
                     <div className="text-white text-sm font-bold">
-                      <span className="font-mono text-[#FF6A2C]">{frameRange[0]}</span>
-                      <span className="text-white/40 mx-2">→</span>
-                      <span className="font-mono text-[#FF6A2C]">{frameRange[1]}</span>
-                      <span className="text-white/40 ml-3 font-normal">({frameRange[1] - frameRange[0]} frames selected)</span>
+                      <span className="font-mono text-[#FF6A2C]">{currentFrame}</span>
+                      <span className="text-white/40 mx-2">/</span>
+                      <span className="font-mono text-[#FF6A2C]">{totalFrames}</span>
                     </div>
                   </div>
                   <button
@@ -459,20 +476,26 @@ export default function Dashboard() {
                   </button>
                 </div>
                 <div className="relative pt-1 pb-1">
-                  <Slider
-                    data-testid="dashboard-frame-range"
-                    value={frameRange}
-                    onValueChange={setFrameRange}
-                    min={0}
-                    max={totalFrames}
-                    step={1}
-                    minStepsBetweenThumbs={10}
+                  <input
+                    type="range"
+                    min="0"
+                    max={Math.max(totalFrames - 1, 0)}
+                    value={currentFrame}
+                    onChange={(e) => {
+                      const frame = Number(e.target.value);
+                      setCurrentFrame(frame);
+                      const videoEl = document.querySelector('video');
+                      if (videoEl && totalFrames > 0) {
+                        videoEl.currentTime = (frame / Math.max(totalFrames, 1)) * videoEl.duration;
+                      }
+                    }}
+                    className="w-full h-2 bg-black/5 rounded-lg appearance-none cursor-pointer accent-[#FF2E63] mt-4"
                   />
                   <div
                     className="absolute top-1 -translate-x-1/2 pointer-events-none"
-                    style={{ left: `${(currentFrame / totalFrames) * 100}%` }}
+                    style={{ left: `${(currentFrame / Math.max(totalFrames, 1)) * 100}%` }}
                   >
-                    <div className="w-0.5 h-5 bg-white" />
+                    <div className="w-0.5 h-5 bg-[#FF2E63]" />
                   </div>
                 </div>
                 <div className="mt-3 flex items-center justify-between text-[10px] font-mono text-white/40">
