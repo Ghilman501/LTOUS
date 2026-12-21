@@ -51,7 +51,6 @@ export default function Dashboard() {
   const [processing, setProcessing] = useState(false);
   const [activeModule, setActiveModule] = useState('ai');
   const [frameRange, setFrameRange] = useState([0, 600]);
-  const [currentFrame, setCurrentFrame] = useState(120);
   const [videos, setVideos] = useState([]);
   const [videosLoading, setVideosLoading] = useState(false);
   const [videoThumbnails, setVideoThumbnails] = useState({});

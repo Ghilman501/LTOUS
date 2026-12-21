@@ -6,7 +6,7 @@ import {
   LineChart, Line, BarChart, Bar, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from 'recharts';
-import { ArrowLeft, TrendUp, Cube, Clock, Play, Pause, FileVideo, RefreshCw } from '@phosphor-icons/react';
+import { ArrowLeft, TrendUp, Cube, Clock, Play, Pause, FileVideo } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
@@ -405,7 +405,7 @@ const [error, setError] = useState(null);
                   </div>
                 </div>
               </div>
-            </>
+            </section>
           )}
         </>
       )}
