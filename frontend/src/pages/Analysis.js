@@ -43,7 +43,7 @@ export default function Analysis() {
       <header className="w-full px-8 lg:px-12 py-5 flex items-center justify-between bg-white sticky top-0 z-50 border-b border-black/5">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-md fluid-gradient-static" />
-          <span className="text-xl font-black tracking-tight text-black">VSO</span>
+          <span className="text-xl font-black tracking-tight text-black">LTOUS</span>
         </div>
         <Button
           data-testid="back-button"

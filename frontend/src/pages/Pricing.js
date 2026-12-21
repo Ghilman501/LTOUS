@@ -66,11 +66,11 @@ export default function Pricing() {
       <header className="w-full px-8 lg:px-12 py-5 flex items-center justify-between bg-white sticky top-0 z-50 border-b border-black/5">
         <div className="flex items-center gap-2">
           <img
-            src="/VSO_logo.png"
-            alt="VSO Logo"
+            src="/LTOUS_logo.png"
+            alt="LTOUS Logo"
             className="w-7 h-7 object-contain"
           />
-          <span className="text-xl font-black tracking-tight text-black">VSO</span>
+          <span className="text-xl font-black tracking-tight text-black">LTOUS</span>
         </div>
         <Button
           data-testid="pricing-back-button"

@@ -24,20 +24,53 @@ export default function StreamManager() {
   const [convertVideo, setConvertVideo] = useState(null);
   const [selectedFormat, setSelectedFormat] = useState('mp4');
   const [converting, setConverting] = useState(false);
+  const [thumbnails, setThumbnails] = useState({});
 
   useEffect(() => {
-    loadVideos();
-  }, []);
+    if (user) {
+      loadVideos();
+    }
+  }, [user]);
+
+  const errorMessage = (err, fallback) => {
+    try {
+      if (err.response?.status === 401) {
+        return 'Session expired. Please log in again.';
+      }
+      return err.response?.data?.detail?.message || err.response?.data?.detail || err.response?.data?.message || fallback;
+    } catch (_) {
+      return fallback;
+    }
+  };
 
   const loadVideos = async () => {
+    if (!user) return;
     try {
       const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
       setVideos(data.videos || []);
-    } catch (_) {
-      toast.error('Failed to load videos');
+      loadThumbnails(data.videos || []);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to load videos'));
     } finally {
       setLoading(false);
     }
+  };
+
+  const loadThumbnails = async (videoList) => {
+    const newThumbnails = {};
+    for (const video of videoList) {
+      try {
+        const res = await axios.get(`${API}/videos/${video.video_id}/thumbnail`, {
+          withCredentials: true,
+          responseType: 'blob',
+        });
+        const url = URL.createObjectURL(res.data);
+        newThumbnails[video.video_id] = url;
+      } catch (_) {
+        // Fallback to generic icon if thumbnail fails
+      }
+    }
+    setThumbnails(newThumbnails);
   };
 
   const uploadFiles = async (files) => {
@@ -49,8 +82,8 @@ export default function StreamManager() {
         formData.append('file', file);
         await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
         toast.success(`Uploaded ${file.name}`);
-      } catch (_) {
-        toast.error(`Failed to upload ${file.name}`);
+      } catch (err) {
+        toast.error(errorMessage(err, `Failed to upload ${file.name}`));
       }
     }
     setUploading(false);
@@ -70,8 +103,8 @@ export default function StreamManager() {
       await axios.delete(`${API}/videos/${video_id}`, { withCredentials: true });
       setVideos(videos.filter(v => v.video_id !== video_id));
       toast.success('Video removed');
-    } catch (_) {
-      toast.error('Failed to delete video');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to delete video'));
     }
   };
 
@@ -82,8 +115,8 @@ export default function StreamManager() {
       await axios.post(`${API}/videos/${convertVideo.video_id}/convert`, { format: selectedFormat }, { withCredentials: true });
       toast.success(`Conversion queued: ${convertVideo.filename} → .${selectedFormat}`);
       setConvertVideo(null);
-    } catch (_) {
-      toast.error('Conversion failed to start');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Conversion failed to start'));
     } finally {
       setConverting(false);
     }
@@ -100,17 +133,37 @@ export default function StreamManager() {
       link.click();
       link.remove();
       toast.success(`Downloading ${video.filename}`);
-    } catch (_) {
-      toast.error('Download failed');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Download failed'));
     }
   };
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center">
+        <div className="text-center px-8">
+          <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-2">// SESSION REQUIRED</div>
+          <h2 className="text-2xl font-bold text-black mb-4">Please log in to access your videos</h2>
+          <p className="text-black/60 mb-6 max-w-md mx-auto">
+            Sign in to view, upload, and manage your mission streams in the LTOUS workspace.
+          </p>
+          <Button
+            onClick={() => navigate('/')}
+            className="px-6 py-3 rounded-full bg-black text-white hover:bg-black/90 transition-colors font-semibold"
+          >
+            Go to Login
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-white">
       <header className="w-full px-8 lg:px-12 py-5 flex items-center justify-between bg-white sticky top-0 z-50 border-b border-black/5">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-md fluid-gradient-static" />
-          <span className="text-xl font-black tracking-tight text-black">VSO</span>
+          <span className="text-xl font-black tracking-tight text-black">LTOUS</span>
         </div>
         <Button
           data-testid="back-to-dashboard-button"
@@ -204,9 +257,17 @@ export default function StreamManager() {
                   className="rounded-2xl border border-black/10 overflow-hidden bg-white hover:border-[#FF2E63]/40 transition-all hover:shadow-lg"
                 >
                   <div className="relative h-40 fluid-gradient-static">
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <FileVideo size={48} weight="duotone" color="#FFFFFF" />
-                    </div>
+                    {thumbnails[video.video_id] ? (
+                      <img
+                        src={thumbnails[video.video_id]}
+                        alt={video.filename}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <FileVideo size={48} weight="duotone" color="#FFFFFF" />
+                      </div>
+                    )}
                     <div className="absolute top-3 right-3 backdrop-blur-md bg-black/40 px-2 py-1 rounded text-white text-[10px] font-mono">
                       {video.status === 'uploaded' ? 'READY' : video.status?.toUpperCase()}
                     </div>

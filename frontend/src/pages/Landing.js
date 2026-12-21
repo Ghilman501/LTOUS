@@ -137,11 +137,11 @@ export default function Landing() {
         <div className="flex items-center gap-10">
           <div className="flex items-center gap-2">
             <img
-        src="/VSO_logo.png"
-        alt="VSO Logo"
+        src="/LTOUS_logo.png"
+        alt="LTOUS Logo"
         className="w-7 h-7 object-contain"
       />
-            <span className="text-xl font-black tracking-tight text-black" data-testid="brand-logo">VSO</span>
+            <span className="text-xl font-black tracking-tight text-black" data-testid="brand-logo">LTOUS</span>
           </div>
           <nav
             className="hidden md:flex items-center gap-7 text-sm font-medium text-black/70"
@@ -226,7 +226,7 @@ export default function Landing() {
                       >
                         <div className="font-semibold text-black text-sm">View All</div>
                         <p className="text-xs text-black/55 mt-0.5 leading-snug">
-                          Open the full VSO workspace &amp; pipeline controls.
+                          Open the full LTOUS workspace &amp; pipeline controls.
                         </p>
                       </button>
                     </div>
@@ -498,7 +498,7 @@ export default function Landing() {
                 Built for <span className="display-italic text-[#FF4500]">engineers</span>, by engineers.
               </h2>
               <p className="mt-6 text-black/60 text-base leading-relaxed">
-VSO is a final-year engineering project that turns raw aerial footage from CanSat missions into stabilized, annotated, AI-queryable intelligence.
+LTOUS is a final-year engineering project that turns raw aerial footage from CanSat missions into stabilized, annotated, AI-queryable intelligence.
               </p>
               <div className="mt-7 flex flex-wrap gap-2">
                 {['CanSat', 'FYP 2026', 'YOLOv8', 'Kalman', 'Recharts'].map(tag => (
@@ -560,7 +560,7 @@ VSO is a final-year engineering project that turns raw aerial footage from CanSa
               <div className="text-sm text-black/50 mt-1">Developed at the Department of Electronics &amp; Telecom Engineering.</div>
             </div>
             <a
-              href="mailto:team@vso.video"
+              href="mailto:team@ltous.video"
               data-testid="about-contact-link"
               className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-black text-white font-semibold text-sm pill-lift hover:bg-[#FF2E63] transition-colors"
             >
@@ -574,12 +574,12 @@ VSO is a final-year engineering project that turns raw aerial footage from CanSa
       <footer className="px-8 lg:px-12 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-black/5">
         <div className="flex items-center gap-2">
           <div className="w-5 h-5 rounded-sm fluid-gradient-static" />
-<span className="text-sm font-bold text-black">VSO</span>
+<span className="text-sm font-bold text-black">LTOUS</span>
         </div>
         <div className="text-sm text-black/60">
           <a href="#about" className="hover:text-black transition-colors" data-testid="footer-about-link">About Us</a>
           <span className="mx-3">·</span>
-          <span>© 2026 VSO Video Analytics</span>
+          <span>© 2026 LTOUS Video Analytics</span>
         </div>
       </footer>
 
@@ -596,7 +596,7 @@ VSO is a final-year engineering project that turns raw aerial footage from CanSa
               </div>
               <DialogTitle className="text-white text-4xl sm:text-5xl font-black tracking-tight leading-tight">
                 {authMode === 'login' ? 'Sign In to' : 'Join'}{' '}
-                <span className="display-italic">VSO</span>
+                <span className="display-italic">LTOUS</span>
               </DialogTitle>
               <DialogDescription className="text-white/90 text-sm sm:text-base mt-3">
                 {authMode === 'login'

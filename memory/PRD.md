@@ -1,4 +1,4 @@
-# VSO - Video Stabilization & Object Tracking Platform
+# LTOUS - Video Stabilization & Object Tracking Platform
 
 ## Original Problem Statement
 4-screen UI flow for a high-altitude video analytics and stabilization platform tailored for an engineering Final Year Project (FYP). Dark-mode aesthetic (#121212) with neon accent palette (Neon Cyan, Bright Magenta, Lime Green).

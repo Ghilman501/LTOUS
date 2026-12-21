@@ -1,4 +1,4 @@
-# VSO Video Analytics Platform
+# LTOUS Video Analytics Platform
 
 A full-stack video analytics platform for CanSat missions and aerial telemetry. Built with FastAPI (Python) backend and React (TypeScript) frontend.
 
@@ -134,7 +134,7 @@ Frontend runs at `http://localhost:3000`
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DATABASE_URL` | Database connection string | `sqlite:///./VSO.db` |
+| `DATABASE_URL` | Database connection string | `sqlite:///./LTOUS.db` |
 | `JWT_SECRET_KEY` | **Required** Secret for JWT signing | - |
 | `GOOGLE_CLIENT_ID` | Google OAuth2 Client ID | (empty) |
 | `FRONTEND_ORIGIN` | CORS allowed origins | `http://localhost:3000,http://localhost:5173` |

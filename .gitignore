@@ -47,6 +47,7 @@ coverage/
 
 # Uploads
 backend/uploads/*
+backend/thumbnails/
 
 # Misc
 *.tgz

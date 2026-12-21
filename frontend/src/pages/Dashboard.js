@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import axios from 'axios';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
@@ -8,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import {
   Upload, Download, Sparkle, ChartLine, Cpu, Target, Crosshair, Database,
-  Anchor, Export, MagnifyingGlass, Gear, Share, ChatCircle
+  Anchor, Export, MagnifyingGlass, Gear, Share, ChatCircle, FileVideo, Clock, Trash
 } from '@phosphor-icons/react';
 
 import { toast } from 'sonner';
@@ -26,12 +27,15 @@ const SIDEBAR_MODULES = [
   { id: 'export', label: 'Export', icon: Export, route: null },
 ];
 
+const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const { user, logout, runPipelineWithQuota } = useAuth();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState('manual');
   const [videoFile, setVideoFile] = useState(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
   const [videoId, setVideoId] = useState(null);
   const [showTelemetry, setShowTelemetry] = useState(false);
   const [telemetryData, setTelemetryData] = useState(null);
@@ -45,6 +49,9 @@ export default function Dashboard() {
   const [activeModule, setActiveModule] = useState('ai');
   const [frameRange, setFrameRange] = useState([0, 600]);
   const [currentFrame, setCurrentFrame] = useState(120);
+  const [videos, setVideos] = useState([]);
+  const [videosLoading, setVideosLoading] = useState(false);
+  const [videoThumbnails, setVideoThumbnails] = useState({});
 
   const mockTelemetry = useMemo(() => {
     return {
@@ -70,6 +77,43 @@ export default function Dashboard() {
     return { jitter_data, detection_data };
   }, []);
 
+  useEffect(() => {
+    if (user) {
+      loadVideos();
+    }
+  }, [user]);
+
+  const loadVideos = async () => {
+    if (!user) return;
+    setVideosLoading(true);
+    try {
+      const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
+      setVideos(data.videos || []);
+      loadThumbnails(data.videos || []);
+    } catch (_) {
+      setVideos([]);
+    } finally {
+      setVideosLoading(false);
+    }
+  };
+
+  const loadThumbnails = async (videoList) => {
+    const newThumbnails = {};
+    for (const video of videoList) {
+      try {
+        const res = await axios.get(`${API}/videos/${video.video_id}/thumbnail`, {
+          withCredentials: true,
+          responseType: 'blob',
+        });
+        const url = URL.createObjectURL(res.data);
+        newThumbnails[video.video_id] = url;
+      } catch (_) {
+        // Fallback to generic icon if thumbnail fails
+      }
+    }
+    setVideoThumbnails(newThumbnails);
+  };
+
   const handleVideoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -92,10 +136,14 @@ export default function Dashboard() {
       }
 
       setVideoFile(file);
+      setVideoPreviewUrl(URL.createObjectURL(file));
       setProcessing(true);
 
-      const fakeId = `local_${Date.now()}`;
-      setVideoId(fakeId);
+      if (quota.video_id) {
+        setVideoId(quota.video_id);
+      } else {
+        setVideoId(`local_${Date.now()}`);
+      }
 
       const updatedUser = quota.user;
       if (updatedUser?.plan_type === 'pro') {
@@ -106,6 +154,7 @@ export default function Dashboard() {
         toast.success(`Video uploaded — Free Trial (${used}/${limit} used)`);
       }
       setTimeout(() => setProcessing(false), 1200);
+      loadVideos();
     } catch {
       toast.error('Failed to start pipeline');
     }
@@ -273,10 +322,12 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <div className="relative w-full h-full">
-                  <img
-                    src="https://images.pexels.com/photos/24244227/pexels-photo-24244227.jpeg"
-                    alt="Mission Footage"
+                  <video
+                    src={videoPreviewUrl}
                     className="w-full h-full object-cover"
+                    controls
+                    autoPlay
+                    muted
                   />
                   {processing && (
                     <>
@@ -366,7 +417,62 @@ export default function Dashboard() {
                 </div>
               </div>
             )}
-          </main>
+          {videosLoading ? (
+            <div className="mt-6 text-center py-8 text-white/40">Loading your videos…</div>
+          ) : videos.length === 0 ? (
+            <div className="mt-6 text-center py-8 text-white/40">
+              <p>No videos in your library yet. Upload your first mission video above.</p>
+            </div>
+          ) : (
+            <div className="mt-6">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-white font-bold text-lg">Your Videos</h3>
+                <span className="text-xs text-white/40 font-mono">{videos.length} {videos.length === 1 ? 'video' : 'videos'}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {videos.map((video) => (
+                  <div key={video.video_id} className="rounded-xl border border-white/10 p-4 bg-black/30 hover:border-[#FF2E63]/50 transition-colors">
+                    <div className="relative h-32 rounded-lg overflow-hidden bg-white/10 mb-3">
+                      {videoThumbnails[video.video_id] ? (
+                        <img
+                          src={videoThumbnails[video.video_id]}
+                          alt={video.filename}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <FileVideo size={32} weight="duotone" color="#FFFFFF" className="text-white/40" />
+                        </div>
+                      )}
+                      <div className="absolute top-2 right-2 backdrop-blur-md bg-black/60 px-2 py-1 rounded text-[10px] font-mono text-white">
+                        {video.status?.toUpperCase()}
+                      </div>
+                    </div>
+                    <div className="font-bold text-white text-sm truncate" title={video.filename}>{video.filename}</div>
+                    <div className="text-xs text-white/40 mt-1 font-mono">
+                      <Clock size={12} weight="bold" />{' '}
+                      {new Date(video.upload_time).toLocaleString()}
+                    </div>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        onClick={() => navigate(`/stabilize?video=${video.video_id}`)}
+                        className="flex-1 py-2 rounded-lg bg-[#FF2E63] text-white text-xs font-bold hover:bg-[#FF2E63]/90 transition-colors"
+                      >
+                        Stabilize
+                      </button>
+                      <button
+                        onClick={() => navigate(`/analysis?video=${video.video_id}`)}
+                        className="flex-1 py-2 rounded-lg border border-white/15 text-white/70 text-xs font-medium hover:bg-white/10 transition-colors"
+                      >
+                        Analyze
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </main>
 
           {/* Controls Panel */}
           <aside className="w-80 border-l border-white/5 p-6 space-y-7 overflow-y-auto" style={{ backgroundColor: '#0A0A0A' }}>

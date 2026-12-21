@@ -69,7 +69,7 @@ describe('ProtectedRoute', () => {
 
   test('renders children when authenticated', () => {
     // Set up localStorage with a user
-    localStorage.setItem('vso_auth_user', JSON.stringify({
+    localStorage.setItem('ltous_auth_user', JSON.stringify({
       id: 1,
       email: 'test@example.com',
       name: 'Test User',

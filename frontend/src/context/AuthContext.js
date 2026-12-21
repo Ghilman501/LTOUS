@@ -2,8 +2,8 @@ import React, { createContext, useState, useEffect, useContext, useCallback, use
 
 const AuthContext = createContext(null);
 
-const STORAGE_KEY = 'vso_auth_user';
-const USERS_KEY = 'vso_users';
+const STORAGE_KEY = 'ltous_auth_user';
+const USERS_KEY = 'ltous_users';
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || '';
 
 function normalizeUser(raw) {
@@ -249,9 +249,9 @@ export function AuthProvider({ children }) {
         const updated = normalizeUser(data.user);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
         setUser(updated);
-        return { allowed: true, user: updated };
+        return { allowed: true, user: updated, video_id: data.video_id };
       }
-      return { allowed: true, user };
+      return { allowed: true, user, video_id: data.video_id };
     }
 
     // Local fallback - only when no backend configured
