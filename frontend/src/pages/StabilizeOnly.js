@@ -73,18 +73,17 @@ export default function StabilizeOnly() {
 
   const loadVideoInfo = async () => {
     try {
-      const { data } = await axios.get(`${API}/videos/${videoId}`, { withCredentials: true });
-      // The videos endpoint returns a list; find our video
-      const video = (data.videos || []).find(v => v.video_id === videoId) || data;
+      const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
+      const video = (data.videos || []).find(v => v.video_id === videoId);
       setVideoInfo(video);
     } catch (_) {
       // Video may not be in list yet, that's ok
     }
   };
 
-  // Poll stabilization status
+  // Poll stabilization status (stops once completed/failed)
   useEffect(() => {
-    if (!videoId || processing) return;
+    if (!videoId || processing || stabilizeStatus?.status === 'completed' || stabilizeStatus?.status === 'failed') return;
     const interval = setInterval(async () => {
       try {
         const { data } = await axios.get(`${API}/stabilize/${videoId}/status`, { withCredentials: true });
@@ -106,7 +105,7 @@ export default function StabilizeOnly() {
       }
     }, 2000);
     return () => clearInterval(interval);
-  }, [videoId, processing]);
+  }, [videoId, processing, stabilizeStatus?.status]);
 
   const runStabilization = async () => {
     if (!videoId) {
