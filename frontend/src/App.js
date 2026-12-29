@@ -8,6 +8,7 @@ import Dashboard from '@/pages/Dashboard';
 import AIQuery from '@/pages/AIQuery';
 import StreamManager from '@/pages/StreamManager';
 import StabilizeOnly from '@/pages/StabilizeOnly';
+import Detection from '@/pages/Detection';
 import Analysis from '@/pages/Analysis';
 import Pricing from '@/pages/Pricing';
 import { Toaster } from '@/components/ui/sonner';
@@ -23,11 +24,12 @@ function App() {
           <Route path="/ai-query" element={<ProtectedRoute><AIQuery /></ProtectedRoute>} />
           <Route path="/streams" element={<ProtectedRoute><StreamManager /></ProtectedRoute>} />
           <Route path="/stabilize" element={<ProtectedRoute><StabilizeOnly /></ProtectedRoute>} />
+          <Route path="/detection" element={<ProtectedRoute><Detection /></ProtectedRoute>} />
           <Route path="/analysis" element={<ProtectedRoute><Analysis /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
-      <Toaster position="top-right" />
+      <Toaster position="top-center" />
     </AuthProvider>
   );
 }

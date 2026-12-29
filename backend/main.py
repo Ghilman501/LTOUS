@@ -25,6 +25,9 @@ from models import User, Video, VideoStatus
 from pipeline_service import run_ltous_pipeline
 from telemetry import router as telemetry_router
 from stabilize import router as stabilize_router
+from analysis import router as analysis_router
+from detection_api import router as detection_router
+from pipeline_api import router as pipeline_router
 from videos import router as videos_router
 
 load_dotenv()
@@ -72,6 +75,9 @@ app.add_middleware(
 app.include_router(videos_router)
 app.include_router(telemetry_router)
 app.include_router(stabilize_router)
+app.include_router(analysis_router)
+app.include_router(detection_router)
+app.include_router(pipeline_router)
 
 
 class RegisterPayload(BaseModel):

@@ -172,7 +172,7 @@ export default function StreamManager() {
           className="rounded-full text-black hover:bg-black/5"
         >
           <ArrowLeft size={18} weight="bold" className="mr-2" />
-          Back to Workspace
+          Back to Dashboard
         </Button>
       </header>
 

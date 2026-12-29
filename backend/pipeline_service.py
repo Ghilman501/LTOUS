@@ -315,8 +315,8 @@ def run_stabilization(
     # Get output file info
     output_size = output_path.stat().st_size if output_path.exists() else 0
 
-    # Generate telemetry for the stabilized video
-    telemetry = generate_telemetry(
+    # Generate telemetry for the STABILIZED video (after)
+    telemetry_after = generate_telemetry(
         video_path=output_path,
         algorithm="blue_guard_tracking",
         strength=SMOOTH_ALPHA,
@@ -324,9 +324,27 @@ def run_stabilization(
         iou_threshold=0.5,
     )
 
-    saved_telemetry_path = None
+    # Generate telemetry for the ORIGINAL input video (before)
+    telemetry_before = generate_telemetry(
+        video_path=input_path,
+        algorithm="blue_guard_tracking",
+        strength=SMOOTH_ALPHA,
+        confidence_threshold=0.7,
+        iou_threshold=0.5,
+    )
+
+    # Save both telemetry sets
+    saved_telemetry_after_path = None
+    saved_telemetry_before_path = None
     if user_id is not None and video_id is not None:
-        saved_telemetry_path = save_telemetry(user_id, video_id, telemetry)
+        saved_telemetry_after_path = save_telemetry(user_id, video_id, telemetry_after)
+        # Save "before" telemetry with a _before suffix dir
+        before_dir = Path("outputs") / str(user_id) / f"{video_id}_before"
+        before_dir.mkdir(parents=True, exist_ok=True)
+        before_p = before_dir / "telemetry.json"
+        with before_p.open("w", encoding="utf-8") as f:
+            json.dump(telemetry_before, f, indent=2)
+        saved_telemetry_before_path = before_p
 
     return {
         "status": "completed",
@@ -338,11 +356,14 @@ def run_stabilization(
         "select_mode": SELECT_MODE,
         "max_jump_px": MAX_JUMP_PX,
         "smooth_alpha": SMOOTH_ALPHA,
-        "telemetry_path": str(saved_telemetry_path) if saved_telemetry_path else None,
+        "telemetry_path": str(saved_telemetry_after_path) if saved_telemetry_after_path else None,
+        "telemetry_before_path": str(saved_telemetry_before_path) if saved_telemetry_before_path else None,
         "metrics": {
-            "jitter_reduction_pct": telemetry["summary"]["jitter_reduction_pct"],
-            "frames_with_detections": telemetry["summary"]["frames_with_detections"],
-            "processing_time_sec": telemetry["summary"]["processing_time_sec"],
+            "jitter_reduction_pct": telemetry_after["summary"]["jitter_reduction_pct"],
+            "frames_with_detections": telemetry_after["summary"]["frames_with_detections"],
+            "processing_time_sec": telemetry_after["summary"]["processing_time_sec"],
+            "before_jitter_avg": telemetry_before["summary"]["avg_jitter_before"],
+            "after_jitter_avg": telemetry_after["summary"]["avg_jitter_after"],
         },
     }
 
@@ -439,6 +460,15 @@ def save_telemetry(user_id: int, video_id: str, telemetry: Dict[str, Any]) -> Pa
 def load_telemetry(user_id: int, video_id: str) -> Optional[Dict[str, Any]]:
     """Load telemetry JSON if it exists, else None."""
     p = _telemetry_dir(user_id, video_id) / "telemetry.json"
+    if not p.exists():
+        return None
+    with p.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_telemetry_from_path(path_str: str) -> Optional[Dict[str, Any]]:
+    """Load telemetry JSON from a specific file path."""
+    p = Path(path_str)
     if not p.exists():
         return None
     with p.open("r", encoding="utf-8") as f:

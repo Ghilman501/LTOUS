@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import {
-  Upload, Download, Sparkle, ChartLine, Cpu, Target, Crosshair, Database,
+  Upload, Download, Sparkle, ChartLine, Cpu, Target, Crosshair, Eye, Database,
   Anchor, Export, MagnifyingGlass, Gear, Share, ChatCircle, FileVideo, Clock, Trash, Play
 } from '@phosphor-icons/react';
 
@@ -21,6 +21,7 @@ const SIDEBAR_MODULES = [
   { id: 'data', label: 'Streams', icon: ChartLine, route: '/streams' },
   { id: 'model', label: 'Model', icon: Cpu, route: null },
   { id: 'stab', label: 'Stabilize', icon: Target, route: '/stabilize' },
+  { id: 'detect', label: 'Detection', icon: Eye, route: '/detection' },
   { id: 'track', label: 'Tracking', icon: Crosshair, route: null },
   { id: 'telem', label: 'Telemetry', icon: Database, route: null },
   { id: 'analysis', label: 'Analysis', icon: Anchor, route: '/analysis' },
@@ -55,6 +56,8 @@ export default function Dashboard() {
   const [videosLoading, setVideosLoading] = useState(false);
   const [videoThumbnails, setVideoThumbnails] = useState({});
   const [showSavePrompt, setShowSavePrompt] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [darkMode, setDarkMode] = useState(true);
   const [pendingVideo, setPendingVideo] = useState(null);
 
   const mockTelemetry = useMemo(() => {
@@ -240,7 +243,7 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="min-h-screen dark-workspace flex" style={{ backgroundColor: '#0E0E0E', fontFamily: 'Inter, sans-serif' }}>
+    <div className="min-h-screen dark-workspace flex" style={{ backgroundColor: darkMode ? '#0E0E0E' : '#FFFFFF', fontFamily: 'Inter, sans-serif', color: darkMode ? '#FFFFFF' : '#000000' }}>
       {/* Sidebar */}
       <aside className="w-24 border-r border-white/5 flex flex-col items-center py-5 gap-1 sticky top-0 h-screen" style={{ backgroundColor: '#0A0A0A' }}>
         <div className="w-9 h-9 rounded-lg fluid-gradient-static mb-4" data-testid="sidebar-logo" />
@@ -315,8 +318,18 @@ export default function Dashboard() {
             <button data-testid="header-chat-btn" className="p-2 text-white/60 hover:text-white transition-colors">
               <ChatCircle size={18} weight="regular" />
             </button>
-            <button data-testid="header-settings-btn" className="p-2 text-white/60 hover:text-white transition-colors">
+            <button data-testid="header-settings-btn" onClick={() => setShowSettings(!showSettings)} className="p-2 text-white/60 hover:text-white transition-colors relative">
               <Gear size={18} weight="regular" />
+              {showSettings && (
+                <div className="absolute right-0 top-10 w-48 rounded-xl border border-white/10 bg-[#1a1a1a] shadow-xl z-50 py-2">
+                  <button onClick={() => { setDarkMode(!darkMode); setShowSettings(false); }} className="w-full text-left px-4 py-2 text-sm text-white/80 hover:bg-white/10 transition-colors">
+                    {darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  </button>
+                  <button onClick={() => { window.location.reload(); }} className="w-full text-left px-4 py-2 text-sm text-white/80 hover:bg-white/10 transition-colors">
+                    Refresh App
+                  </button>
+                </div>
+              )}
             </button>
             <Button data-testid="header-share-btn" variant="ghost" className="text-white/80 hover:text-white hover:bg-white/10 rounded-lg gap-1.5">
               <Share size={16} weight="bold" />
@@ -376,6 +389,7 @@ export default function Dashboard() {
                       <div className="text-white/40 text-sm">or, drag and drop a file here</div>
                     </div>
                   </label>
+                  
                 </div>
               ) : (
                 <div className="relative w-full h-full">
@@ -636,6 +650,14 @@ export default function Dashboard() {
               style={{ background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)' }}
             >
               View Telemetry & Analytics
+            </button>
+            <button
+              onClick={() => videoId && axios.post(`${API}/pipeline/${videoId}/run`, {}, { withCredentials: true }).then(() => toast.success('Pipeline started')).catch(() => toast.error('Pipeline failed'))}
+              disabled={!videoId}
+              className="w-full rounded-xl text-white font-semibold py-3 transition-all pill-lift mt-3"
+              style={{ background: 'linear-gradient(135deg, #FF4500 0%, #FF6A2C 100%)' }}
+            >
+              Run Pipeline
             </button>
           </aside>
         </div>

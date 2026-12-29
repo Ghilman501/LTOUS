@@ -292,97 +292,6 @@ export default function StabilizeOnly() {
             )}
           </div>
 
-          {/* Timeline / Frame Range */}
-          <div className="mt-5 rounded-2xl border border-white/5 p-5" style={{ backgroundColor: '#0A0A0A' }} data-testid="timeline-section">
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// TIMELINE</div>
-                <div className="text-white text-sm font-bold">
-                  Frame Range — <span className="font-mono text-[#FF6A2C]">{frameRange[0]}</span> to <span className="font-mono text-[#FF6A2C]">{frameRange[1]}</span>
-                  <span className="text-white/40 ml-2">({frameRange[1] - frameRange[0]} frames)</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  data-testid="rewind-button"
-                  onClick={() => setCurrentFrame(frameRange[0])}
-                  className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-white transition-colors"
-                >
-                  <Rewind size={14} weight="fill" />
-                </button>
-                <button
-                  data-testid="play-button"
-                  onClick={() => setPlaying(!playing)}
-                  className="p-2.5 rounded-lg text-white transition-colors"
-                  style={{ background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)' }}
-                >
-                  {playing ? <Pause size={14} weight="fill" /> : <Play size={14} weight="fill" />}
-                </button>
-                <button
-                  data-testid="forward-button"
-                  onClick={() => setCurrentFrame(frameRange[1])}
-                  className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-white transition-colors"
-                >
-                  <FastForward size={14} weight="fill" />
-                </button>
-                <button
-                  data-testid="add-anchor-button"
-                  onClick={addKeyframe}
-                  className="ml-2 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-white text-xs font-medium transition-colors flex items-center gap-1.5"
-                >
-                  <FlagBanner size={14} weight="fill" className="text-[#FF6A2C]" />
-                  Add Anchor
-                </button>
-              </div>
-            </div>
-
-            <div className="relative pt-6 pb-4">
-              {keyframes.map((k) => (
-                <button
-                  key={k}
-                  data-testid={`anchor-${k}`}
-                  onClick={() => removeKeyframe(k)}
-                  className="absolute top-0 -translate-x-1/2 group"
-                  style={{ left: `${(k / totalFrames) * 100}%` }}
-                  title={`Click to remove anchor at frame ${k}`}
-                >
-                  <FlagBanner size={16} weight="fill" className="text-[#FF6A2C] hover:text-[#FF2E63] transition-colors" />
-                  <span className="absolute -bottom-5 left-1/2 -translate-x-1/2 text-[10px] font-mono text-white/50 group-hover:text-white">{k}</span>
-                </button>
-              ))}
-              <Slider
-                data-testid="frame-range-slider"
-                value={frameRange}
-                onValueChange={setFrameRange}
-                min={0}
-                max={totalFrames}
-                step={1}
-                minStepsBetweenThumbs={10}
-              />
-              <div
-                className="absolute top-6 -translate-x-1/2 pointer-events-none"
-                style={{ left: `${(currentFrame / totalFrames) * 100}%` }}
-              >
-                <div className="w-0.5 h-6 bg-white" />
-              </div>
-            </div>
-
-            <div className="mt-6">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-white/60 font-mono">SCRUB</span>
-                <span className="text-xs text-white font-mono">Frame {currentFrame}</span>
-              </div>
-              <Slider
-                data-testid="scrub-slider"
-                value={[currentFrame]}
-                onValueChange={(v) => setCurrentFrame(v[0])}
-                min={frameRange[0]}
-                max={frameRange[1]}
-                step={1}
-              />
-            </div>
-          </div>
-
           {/* Export Section */}
           {stabilizedVideo && (
             <div className="mt-6 rounded-2xl border border-[#FF2E63]/30 p-5 bg-[#FF2E63]/5">
@@ -439,6 +348,7 @@ export default function StabilizeOnly() {
                 {exporting ? <ArrowsClockwise size={16} weight="bold" className="animate-spin" /> : <Download size={16} weight="bold" />}
                 {exporting ? 'Exporting…' : `Export as .${exportFormat}`}
               </Button>
+            </div>
             </div>
           )}
         </main>
