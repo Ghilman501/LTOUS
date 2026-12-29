@@ -26,6 +26,8 @@ class Video(Base):
     duration = Column(Integer, nullable=True)
     width = Column(Integer, nullable=True)
     height = Column(Integer, nullable=True)
+    stabilized_path = Column(String(512), nullable=True)
+    stabilized_filename = Column(String(255), nullable=True)
     created_at = Column(
         DateTime(timezone=True),
         nullable=False,
@@ -50,6 +52,8 @@ class Video(Base):
             "duration": self.duration,
             "width": self.width,
             "height": self.height,
+            "stabilized_path": self.stabilized_path,
+            "stabilized_filename": self.stabilized_filename,
             "upload_time": self.created_at.isoformat() if self.created_at else None,
         }
 

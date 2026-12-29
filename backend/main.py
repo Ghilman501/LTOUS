@@ -24,11 +24,25 @@ from database import Base, engine, get_db
 from models import User, Video, VideoStatus
 from pipeline_service import run_ltous_pipeline
 from telemetry import router as telemetry_router
+from stabilize import router as stabilize_router
 from videos import router as videos_router
 
 load_dotenv()
 
 Base.metadata.create_all(bind=engine)
+
+# Migration: add stabilized_path and stabilized_filename columns if missing
+from sqlalchemy import text as sa_text
+with engine.connect() as conn:
+    for col_sql in [
+        "ALTER TABLE videos ADD COLUMN stabilized_path VARCHAR(512)",
+        "ALTER TABLE videos ADD COLUMN stabilized_filename VARCHAR(255)",
+    ]:
+        try:
+            conn.execute(sa_text(col_sql))
+            conn.commit()
+        except Exception:
+            conn.rollback()
 
 app = FastAPI(title="LTOUS Video Analytics API", version="1.1.0")
 
@@ -57,6 +71,7 @@ app.add_middleware(
 
 app.include_router(videos_router)
 app.include_router(telemetry_router)
+app.include_router(stabilize_router)
 
 
 class RegisterPayload(BaseModel):
