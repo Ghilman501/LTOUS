@@ -42,6 +42,7 @@ export default function StabilizeOnly() {
   const [exportFormat, setExportFormat] = useState('mp4');
   const [exporting, setExporting] = useState(false);
   const [videoInfo, setVideoInfo] = useState(null);
+  const [videoKey, setVideoKey] = useState(0);
 
   useEffect(() => {
     if (!playing) return;
@@ -94,6 +95,8 @@ export default function StabilizeOnly() {
             filename: data.stabilized_filename,
             path: data.stabilized_path,
           });
+          setVideoKey((k) => k + 1); // remount video element to load stabilized file
+          loadVideoInfo(); // refresh video info so stream serves stabilized file
           toast.success('Stabilization complete!');
         } else if (data.status === 'failed') {
           toast.error('Stabilization failed');
@@ -242,6 +245,7 @@ export default function StabilizeOnly() {
           <div className="relative flex-1 rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="stabilize-preview">
             {videoInfo ? (
               <video
+                key={videoKey}
                 src={`${API}/videos/${videoId}/stream`}
                 className="w-full h-full object-cover"
                 controls
@@ -388,13 +392,30 @@ export default function StabilizeOnly() {
                   <h3 className="text-white font-bold text-lg">Stabilized Video Ready</h3>
                   <p className="text-white/60 text-sm mt-1">{stabilizedVideo.filename}</p>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-white/60">
-                  <span className="flex items-center gap-1">
-                    <FileVideo size={12} weight="bold" color="#FF2E63" />
-                    STABILIZED
-                  </span>
-                </div>
+              <div className="flex items-center gap-2 text-xs text-white/60">
+                <span className="flex items-center gap-1">
+                  <FileVideo size={12} weight="bold" color="#FF2E63" />
+                  STABILIZED
+                </span>
               </div>
+
+              {/* Stabilized Video Preview */}
+              {stabilizedVideo && (
+                <div className="mt-4 rounded-xl border border-white/10 p-4 bg-black/20">
+                  <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
+                    <video
+                      key={videoKey}
+                      src={`${API}/videos/${videoId}/stream`}
+                      className="w-full h-full object-cover"
+                      controls
+                    />
+                  </div>
+                  <div className="text-xs text-white/60 font-mono text-center mb-2">
+                    {stabilizedVideo.filename}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-5 gap-2 mb-4">
                 {EXPORT_FORMATS.map(f => (
                   <button
