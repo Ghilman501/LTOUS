@@ -206,13 +206,19 @@ async def upload_video(
             )
         db.refresh(current_user)
 
+    mime_type = file.content_type or "video/mp4"
+    if ext == ".mp4":
+        # Keep uploads playable by the browser/players even if the client sent a
+        # generic content type (e.g. application/octet-stream).
+        mime_type = "video/mp4"
+
     video = Video(
         video_id=video_id,
         user_id=current_user.id,
         filename=file.filename or safe_name,
         file_path=str(saved_path),
         file_size=total_bytes,
-        mime_type=file.content_type or "video/mp4",
+        mime_type=mime_type,
         status=VideoStatus.uploaded,
         duration=duration,
         width=width,
@@ -279,9 +285,16 @@ def stream_video(
     if not path.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video file not found on server")
 
+    # Prefer the detected output when available so the player shows annotations,
+    # not the original upload. Keep mime type in sync with the actual extension.
+    source_path = Path(video.detected_path) if video.detected_path else path
+    if not source_path.exists():
+        source_path = path
+    mime_type = video.mime_type if source_path == path else "video/mp4"
+
     return FileResponse(
-        path=path,
-        media_type=video.mime_type or "video/mp4",
+        path=source_path,
+        media_type=mime_type,
         headers={"Content-Disposition": "inline"},
     )
 

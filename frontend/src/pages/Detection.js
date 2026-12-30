@@ -3,23 +3,15 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import {
-  ArrowLeft, Play, FastForward, Rewind, Pause, Target, FlagBanner, ArrowsClockwise,
-  Download, FileVideo, CheckCircle
+  ArrowLeft, Target, ArrowsClockwise,
+  Download, FileVideo, CheckCircle, Upload
 } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import UpgradeProModal from '@/components/UpgradeProModal';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
-const ALGORITHMS = [
-  { id: 'blue_guard', label: 'Blue Guard Tracking', desc: 'User method: HSV blue tracking + clean border' },
-  { id: 'kalman', label: 'Kalman Filter', desc: 'Predictive motion smoothing' },
-  { id: 'optical_flow', label: 'Optical Flow', desc: 'Pixel-level frame alignment' },
-  { id: 'dis', label: 'Digital Image Stab.', desc: 'Real-time DIS pipeline' },
-];
-
 const EXPORT_FORMATS = ['mp4', 'mov', 'avi', 'webm', 'mkv'];
 
 export default function Detection() {
@@ -29,20 +21,21 @@ export default function Detection() {
   const { user, runPipelineWithQuota } = useAuth();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
-  const [algorithm, setAlgorithm] = useState('blue_guard');
-  const [strength, setStrength] = useState([0.8]);
-  const [frameRange, setFrameRange] = useState([0, 600]);
+  const [frameRange] = useState([0, 600]);
+  const [confidenceThreshold, setConfidenceThreshold] = useState([0.5]);
+  const [iouThreshold, setIouThreshold] = useState([0.5]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [keyframes, setKeyframes] = useState([]);
-  const [stabilizeStatus, setStabilizeStatus] = useState(null);
-  const [stabilizedVideo, setStabilizedVideo] = useState(null);
+  const [detectionStatus, setDetectionStatus] = useState(null);
+  const [detectedVideo, setDetectedVideo] = useState(null);
   const [exportFormat, setExportFormat] = useState('mp4');
   const [exporting, setExporting] = useState(false);
   const [videoInfo, setVideoInfo] = useState(null);
   const [videoKey, setVideoKey] = useState(0);
+  const [videos, setVideos] = useState([]);
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
     if (!playing) return;
@@ -66,13 +59,18 @@ export default function Detection() {
     return () => clearInterval(id);
   }, [processing]);
 
-  // Load video info
-  useEffect(() => {
-    if (!videoId || !user) return;
-    loadVideoInfo();
-  }, [videoId, user]);
+  const loadVideos = useCallback(async () => {
+    if (!user) return;
+    try {
+      const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
+      setVideos(data.videos || []);
+      return data.videos || [];
+    } catch (_) {
+      return [];
+    }
+  }, []);
 
-  const loadVideoInfo = async () => {
+  const loadVideoInfo = useCallback(async () => {
     try {
       const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
       const video = (data.videos || []).find(v => v.video_id === videoId);
@@ -80,26 +78,57 @@ export default function Detection() {
     } catch (_) {
       // Video may not be in list yet, that's ok
     }
+  }, [videoId]);
+
+  // Load video info
+  useEffect(() => {
+    if (!videoId || !user) return;
+    loadVideoInfo();
+  }, [videoId, user, loadVideoInfo]);
+
+  useEffect(() => {
+    if (user) loadVideos();
+  }, [user, loadVideos]);
+
+  const handleVideoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
+      toast.success(`Uploaded ${file.name}`);
+      const updatedVideos = await loadVideos();
+      const newVideo = updatedVideos.find(v => v.filename === file.name) || updatedVideos.find(v => v.video_id === videoId);
+      if (newVideo && newVideo.video_id !== videoId) {
+        navigate(`/detection?video=${newVideo.video_id}`);
+      }
+    } catch (err) {
+      toast.error('Upload failed');
+    } finally {
+      setUploading(false);
+    }
   };
 
-  // Poll stabilization status (stops once completed/failed)
+  // Poll detection status (stops once completed/failed)
   useEffect(() => {
-    if (!videoId || processing || stabilizeStatus?.status === 'completed' || stabilizeStatus?.status === 'failed') return;
+    if (!videoId || processing || detectionStatus?.status === 'completed' || detectionStatus?.status === 'failed') return;
     const interval = setInterval(async () => {
       try {
-        const { data } = await axios.get(`${API}/stabilize/${videoId}/status`, { withCredentials: true });
-        setStabilizeStatus(data);
-        if (data.status === 'completed' && data.stabilized_path) {
-          setStabilizedVideo({
+        const { data } = await axios.get(`${API}/detect/${videoId}/status`, { withCredentials: true });
+        setDetectionStatus(data);
+        if (data.status === 'completed' && data.detected_path) {
+          setDetectedVideo({
             video_id: videoId,
-            filename: data.stabilized_filename,
-            path: data.stabilized_path,
+            filename: data.detected_filename,
+            path: data.detected_path,
           });
-          setVideoKey((k) => k + 1); // remount video element to load stabilized file
-          loadVideoInfo(); // refresh video info so stream serves stabilized file
-          toast.success('Stabilization complete!');
+          setVideoKey((k) => k + 1); // remount video element to load detected file
+          await loadVideoInfo(); // refresh detected_path so the stream serves the detected file
+          toast.success('Detection complete!');
         } else if (data.status === 'failed') {
-          toast.error('Stabilization failed');
+          toast.error('Detection failed');
           setProcessing(false);
           setProgress(0);
         }
@@ -108,9 +137,9 @@ export default function Detection() {
       }
     }, 2000);
     return () => clearInterval(interval);
-  }, [videoId, processing, stabilizeStatus?.status]);
+  }, [videoId, processing, detectionStatus?.status, loadVideoInfo]);
 
-  const runStabilization = async () => {
+  const runDetection = async () => {
     if (!videoId) {
       toast.error('Select a video from Stream Manager first');
       return;
@@ -120,8 +149,8 @@ export default function Detection() {
       const quota = await runPipelineWithQuota({
         file: null,
         video_id: videoId,
-        algorithm: algorithm,
-        strength: strength[0],
+        confidence_threshold: confidenceThreshold[0],
+        iou_threshold: iouThreshold[0],
       });
       if (!quota.allowed) {
         setShowUpgradeModal(true);
@@ -134,31 +163,29 @@ export default function Detection() {
 
     setProcessing(true);
     setProgress(0);
+    setDetectionStatus(null);
+    setDetectedVideo(null);
     try {
-      await axios.post(`${API}/stabilize/${videoId}`, {}, { withCredentials: true });
+      await axios.post(`${API}/detect/${videoId}`, null, {
+        withCredentials: true,
+        params: { confidence: confidenceThreshold[0], iou: iouThreshold[0] },
+      });
     } catch (err) {
-      toast.error('Stabilization job failed to start');
+      toast.error('Detection job failed to start');
       setProcessing(false);
       setProgress(0);
     }
   };
 
-  const addKeyframe = () => {
-    if (keyframes.includes(currentFrame)) return;
-    setKeyframes([...keyframes, currentFrame].sort((a, b) => a - b));
-    toast.success(`Anchor set at frame ${currentFrame}`);
-  };
-
-  const removeKeyframe = (k) => setKeyframes(keyframes.filter(x => x !== k));
-
   const handleExport = async () => {
     if (!videoId) return;
     setExporting(true);
     try {
-      const url = `${API}/stabilize/${videoId}/export?format=${encodeURIComponent(exportFormat)}`;
+      // Make sure your backend matches this export route
+      const url = `${API}/detect/${videoId}/export?format=${encodeURIComponent(exportFormat)}`;
       const link = document.createElement('a');
       link.href = url;
-      link.download = stabilizedVideo?.filename || `stabilized_${videoId}.${exportFormat}`;
+      link.download = detectedVideo?.filename || `detected_${videoId}.${exportFormat}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -196,18 +223,18 @@ export default function Detection() {
           <div className="text-white/30">›</div>
           <div>
             <div className="text-xs font-mono tracking-widest text-[#FF2E63]">// MODE</div>
-            <div className="text-white font-bold">Video Stabilization Only</div>
+            <div className="text-white font-bold">Video Detection Only</div>
           </div>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-white/40 font-mono">
             {videoId ? `video_id: ${videoId.slice(0, 8)}…` : 'No video selected'}
           </span>
-          {stabilizedVideo && (
+          {detectedVideo && (
             <Button
               data-testid="refresh-streams-button"
               onClick={() => {
-                toast.success('Stabilized video saved to your library');
+                toast.success('Detected video saved to your library');
                 navigate('/streams');
               }}
               size="sm"
@@ -218,8 +245,8 @@ export default function Detection() {
             </Button>
           )}
           <Button
-            data-testid="run-stabilize-button"
-            onClick={runStabilization}
+            data-testid="run-detection-button"
+            onClick={runDetection}
             disabled={processing || !videoId}
             className="rounded-lg text-white font-semibold pill-lift disabled:opacity-50"
             style={{ background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)' }}
@@ -232,7 +259,7 @@ export default function Detection() {
             ) : (
               <>
                 <Target size={16} weight="bold" className="mr-2" />
-                Run Stabilization
+                Run Detection
               </>
             )}
           </Button>
@@ -242,7 +269,7 @@ export default function Detection() {
       <div className="flex-1 flex">
         {/* Video Preview */}
         <main className="flex-1 p-6 flex flex-col">
-          <div className="relative flex-1 rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="stabilize-preview">
+          <div className="relative flex-1 rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="detection-preview">
             {videoInfo ? (
               <video
                 key={videoKey}
@@ -251,36 +278,27 @@ export default function Detection() {
                 controls
               />
             ) : (
-              <img
-                src="https://images.pexels.com/photos/24244227/pexels-photo-24244227.jpeg"
-                alt="Mission Footage"
-                className="w-full h-full object-cover"
-                style={{
-                  transform: `translate(${Math.sin(currentFrame / 10) * (1 - strength[0]) * 12}px, ${Math.cos(currentFrame / 8) * (1 - strength[0]) * 8}px)`,
-                  transition: 'transform 0.15s ease'
-                }}
-              />
+              <label className="cursor-pointer flex flex-col items-center justify-center h-full w-full p-12">
+                <input
+                  type="file"
+                  accept="video/*"
+                  onChange={handleVideoUpload}
+                  className="hidden"
+                />
+                <div className="w-48 h-48 rounded-2xl border-2 border-dashed border-white/15 hover:border-[#FF2E63] flex flex-col items-center justify-center gap-3 transition-colors">
+                  <Upload size={32} weight="bold" className="text-white" />
+                  {uploading ? (
+                    <div className="text-white font-bold animate-pulse">Uploading…</div>
+                  ) : (
+                    <div className="text-white font-bold">Click to upload</div>
+                  )}
+                  <div className="text-white/40 text-sm">or, drag and drop a file here</div>
+                </div>
+              </label>
             )}
-            {/* Stabilization grid */}
-            <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: 0.12 }}>
-              <defs>
-                <pattern id="stabgrid" width="60" height="60" patternUnits="userSpaceOnUse">
-                  <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#FF2E63" strokeWidth="0.5" />
-                </pattern>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#stabgrid)" />
-            </svg>
             {/* HUD */}
             <div className="absolute top-4 left-4 backdrop-blur-md bg-black/70 px-3 py-2 rounded-lg text-white font-mono text-xs border border-white/10">
               FRAME {currentFrame} / {totalFrames}
-            </div>
-            <div className="absolute top-4 right-4 backdrop-blur-md bg-black/70 px-3 py-2 rounded-lg font-mono text-xs border border-white/10 flex items-center gap-2">
-              <span className="text-white/60">ALGO:</span>
-              <span className="text-[#FF6A2C] font-bold uppercase">{algorithm.replace('_', ' ')}</span>
-            </div>
-            <div className="absolute bottom-4 left-4 backdrop-blur-md bg-black/70 px-3 py-2 rounded-lg font-mono text-xs border border-white/10">
-              <span className="text-white/60">STRENGTH:</span>
-              <span className="text-[#FF2E63] font-bold ml-2">{strength[0].toFixed(2)}</span>
             </div>
             {processing && (
               <div className="absolute bottom-4 right-4 backdrop-blur-md bg-black/80 px-4 py-2 rounded-lg border border-[#FF2E63]/50">
@@ -293,37 +311,36 @@ export default function Detection() {
           </div>
 
           {/* Export Section */}
-          {stabilizedVideo && (
+          {detectedVideo && (
             <div className="mt-6 rounded-2xl border border-[#FF2E63]/30 p-5 bg-[#FF2E63]/5">
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// EXPORT</div>
-                  <h3 className="text-white font-bold text-lg">Stabilized Video Ready</h3>
-                  <p className="text-white/60 text-sm mt-1">{stabilizedVideo.filename}</p>
+                  <h3 className="text-white font-bold text-lg">Detected Video Ready</h3>
+                  <p className="text-white/60 text-sm mt-1">{detectedVideo.filename}</p>
                 </div>
-              <div className="flex items-center gap-2 text-xs text-white/60">
-                <span className="flex items-center gap-1">
-                  <FileVideo size={12} weight="bold" color="#FF2E63" />
-                  STABILIZED
-                </span>
+                <div className="flex items-center gap-2 text-xs text-white/60">
+                  <span className="flex items-center gap-1">
+                    <FileVideo size={12} weight="bold" color="#FF2E63" />
+                    DETECTED
+                  </span>
+                </div>
               </div>
 
-              {/* Stabilized Video Preview */}
-              {stabilizedVideo && (
-                <div className="mt-4 rounded-xl border border-white/10 p-4 bg-black/20">
-                  <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
-                    <video
-                      key={videoKey}
-                      src={`${API}/videos/${videoId}/stream`}
-                      className="w-full h-full object-cover"
-                      controls
-                    />
-                  </div>
-                  <div className="text-xs text-white/60 font-mono text-center mb-2">
-                    {stabilizedVideo.filename}
-                  </div>
+              {/* Detected Video Preview */}
+              <div className="mb-4 rounded-xl border border-white/10 p-4 bg-black/20">
+                <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
+                  <video
+                    key={videoKey}
+                    src={`${API}/videos/${videoId}/stream`}
+                    className="w-full h-full object-cover"
+                    controls
+                  />
                 </div>
-              )}
+                <div className="text-xs text-white/60 font-mono text-center">
+                  {detectedVideo.filename}
+                </div>
+              </div>
 
               <div className="grid grid-cols-5 gap-2 mb-4">
                 {EXPORT_FORMATS.map(f => (
@@ -349,85 +366,57 @@ export default function Detection() {
                 {exporting ? 'Exporting…' : `Export as .${exportFormat}`}
               </Button>
             </div>
-            </div>
           )}
         </main>
 
         {/* Controls Panel */}
         <aside className="w-80 border-l border-white/5 p-6 space-y-6 overflow-y-auto" style={{ backgroundColor: '#0A0A0A' }}>
-          <div>
-            <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// ALGORITHM</div>
-            <h3 className="text-white font-bold text-base mb-4">Choose Stabilizer</h3>
-            <div className="space-y-2">
-              {ALGORITHMS.map(a => (
-                <button
-                  key={a.id}
-                  data-testid={`algo-${a.id}`}
-                  onClick={() => setAlgorithm(a.id)}
-                  className={`w-full text-left p-3 rounded-xl border transition-all ${
-                    algorithm === a.id
-                      ? 'border-[#FF2E63] bg-[#FF2E63]/10'
-                      : 'border-white/10 bg-white/[0.02] hover:border-white/20'
-                  }`}
-                >
-                  <div className={`font-semibold text-sm ${algorithm === a.id ? 'text-[#FF6A2C]' : 'text-white'}`}>{a.label}</div>
-                  <div className="text-xs text-white/50 mt-0.5">{a.desc}</div>
-                </button>
-              ))}
+          <div data-testid="detection-controls">
+            <div className="text-xs font-mono tracking-widest text-[#FF6A2C] mb-1">// MODULE</div>
+            <h3 className="text-white font-bold text-base mb-4">Object Detection (YOLOv8)</h3>
+            <div className="space-y-5">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-white/70 text-sm">Confidence</label>
+                  <span className="text-[#FF2E63] text-sm font-mono">{confidenceThreshold[0].toFixed(2)}</span>
+                </div>
+                <Slider
+                  data-testid="confidence-threshold-slider"
+                  value={confidenceThreshold}
+                  onValueChange={setConfidenceThreshold}
+                  min={0} max={1} step={0.05}
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-white/70 text-sm">IoU Threshold</label>
+                  <span className="text-[#FF2E63] text-sm font-mono">{iouThreshold[0].toFixed(2)}</span>
+                </div>
+                <Slider
+                  data-testid="iou-threshold-slider"
+                  value={iouThreshold}
+                  onValueChange={setIouThreshold}
+                  min={0} max={1} step={0.05}
+                />
+              </div>
+              <div className="p-3 rounded-lg bg-white/5">
+                <div className="text-white/40 text-xs font-mono tracking-widest">CLASS</div>
+                <div className="text-white text-sm font-mono mt-1">Person</div>
+              </div>
             </div>
           </div>
 
-          <div className="h-px bg-white/5" />
-
-          <div>
-            <div className="text-xs font-mono tracking-widest text-[#FF6A2C] mb-1">// TUNING</div>
-            <h3 className="text-white font-bold text-base mb-4">Stabilization Strength</h3>
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-white/60 text-sm">Aggressiveness</span>
-              <span className="text-[#FF2E63] font-mono text-sm">{strength[0].toFixed(2)}</span>
-            </div>
-            <Slider
-              data-testid="strength-slider"
-              value={strength}
-              onValueChange={setStrength}
-              min={0}
-              max={1}
-              step={0.05}
-            />
-            <div className="flex justify-between text-[10px] text-white/40 font-mono mt-2">
-              <span>Subtle</span>
-              <span>Aggressive</span>
-            </div>
-          </div>
-
-          <div className="h-px bg-white/5" />
-
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
-            <div className="text-xs font-mono tracking-widest text-white/40 mb-2">ANCHORS</div>
-            <div className="text-2xl font-bold text-white font-mono">{keyframes.length}</div>
-            <div className="text-xs text-white/50 mt-1">Click flag markers on the timeline to remove</div>
-          </div>
-
-          {stabilizedVideo ? (
-            <Button
-              data-testid="goto-analysis"
-              onClick={() => navigate(`/analysis${videoId ? `?video=${videoId}` : ''}`)}
-              variant="ghost"
-              className="w-full text-white/70 hover:text-white hover:bg-white/5 rounded-xl border border-white/10"
-            >
-              View Analysis Graphs →
-            </Button>
-          ) : (
-            <Button
-              data-testid="goto-analysis"
-              onClick={() => navigate(`/analysis${videoId ? `?video=${videoId}` : ''}`)}
-              variant="ghost"
-              disabled={!stabilizedVideo}
-              className="w-full text-white/40 hover:text-white hover:bg-white/5 rounded-xl border border-white/10 opacity-50"
-            >
-              View Analysis Graphs →
-            </Button>
-          )}
+          <Button
+            data-testid="goto-analysis"
+            onClick={() => navigate(`/analysis${videoId ? `?video=${videoId}` : ''}`)}
+            variant="ghost"
+            disabled={!detectedVideo}
+            className={`w-full hover:text-white hover:bg-white/5 rounded-xl border border-white/10 ${
+              detectedVideo ? 'text-white/70' : 'text-white/40 opacity-50'
+            }`}
+          >
+            View Analysis Graphs →
+          </Button>
         </aside>
       </div>
 

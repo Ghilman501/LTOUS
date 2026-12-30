@@ -40,6 +40,8 @@ with engine.connect() as conn:
     for col_sql in [
         "ALTER TABLE videos ADD COLUMN stabilized_path VARCHAR(512)",
         "ALTER TABLE videos ADD COLUMN stabilized_filename VARCHAR(255)",
+        "ALTER TABLE videos ADD COLUMN detected_path VARCHAR(512)",
+        "ALTER TABLE videos ADD COLUMN detected_filename VARCHAR(255)",
     ]:
         try:
             conn.execute(sa_text(col_sql))

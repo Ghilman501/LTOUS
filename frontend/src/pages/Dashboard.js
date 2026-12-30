@@ -179,44 +179,31 @@ export default function Dashboard() {
     if (!file) return;
 
     try {
-      const quota = await runPipelineWithQuota({
-        file,
-        algorithm: kalmanEnabled ? 'kalman' : opticalFlowEnabled ? 'optical_flow' : 'dis',
-        strength: disStrength[0],
-        confidence_threshold: confidenceThreshold[0],
-        iou_threshold: iouThreshold[0],
-      });
+      // Upload only (reserve quota). Pipeline runs when user clicks "Run Pipeline".
+      const formData = new FormData();
+      formData.append('file', file);
+      const { data } = await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
+      const uploaded = data.video;
 
-      if (!quota.allowed) {
+      setVideoFile(uploaded?.filename || file.name);
+      setVideoPreviewUrl(URL.createObjectURL(file));
+      setVideoId(uploaded?.video_id || null);
+      setProcessing(false);
+      setTotalFrames(600);
+      setFrameRange([0, 600]);
+      setCurrentFrame(0);
+      toast.success('Video uploaded. Click "Run Pipeline" to stabilize + detect.');
+      loadVideos();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      const msg = typeof detail === 'string' ? detail : detail?.message;
+      if (detail?.code === 'FREE_LIMIT_REACHED') {
         setUpgradeReason('limit');
         setShowUpgradeModal(true);
-        toast.error(quota.message || 'Free trial limit reached (5/5). Upgrade to Pro!');
-        e.target.value = '';
-        return;
       }
-
-      setVideoFile(file);
-      setVideoPreviewUrl(URL.createObjectURL(file));
-      setProcessing(true);
-
-      if (quota.video_id) {
-        setVideoId(quota.video_id);
-      } else {
-        setVideoId(`local_${Date.now()}`);
-      }
-
-      const updatedUser = quota.user;
-      if (updatedUser?.plan_type === 'pro') {
-        toast.success('Video uploaded — Pro Unlimited pipeline started');
-      } else {
-        const used = updatedUser?.videos_used ?? 0;
-        const limit = updatedUser?.free_video_limit ?? 5;
-        toast.success(`Video uploaded — Free Trial (${used}/${limit} used)`);
-      }
-      setTimeout(() => setProcessing(false), 1200);
-      loadVideos();
-    } catch {
-      toast.error('Failed to start pipeline');
+      toast.error(msg || 'Upload failed');
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -229,6 +216,47 @@ export default function Dashboard() {
     setTelemetryData(mockTelemetry);
     setChartData(mockCharts);
     setShowTelemetry(true);
+  };
+
+  const pollPipelineStatus = async (id) => {
+    for (let i = 0; i < 600; i++) { // up to ~20 min
+      await new Promise((r) => setTimeout(r, 2000));
+      const { data } = await axios.get(`${API}/stabilize/${id}/status`, { withCredentials: true });
+      if (data.status === 'completed') return data;
+      if (data.status === 'failed') throw new Error(data.error || 'Pipeline failed');
+    }
+    throw new Error('Pipeline timed out');
+  };
+
+  const handleRunPipeline = async () => {
+    if (!videoId) {
+      toast.error('Upload a video first');
+      return;
+    }
+    setProcessing(true);
+    try {
+      await axios.post(`${API}/stabilize/${videoId}`, null, {
+        withCredentials: true,
+        params: { confidence: confidenceThreshold[0], iou: iouThreshold[0] },
+      });
+      toast.success('Pipeline started: stabilizing then detecting…');
+      await pollPipelineStatus(videoId);
+      // Reload the processed (stabilized+detected) video into the player
+      const res = await axios.get(`${API}/videos/${videoId}/stream`, {
+        withCredentials: true,
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(res.data);
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      setVideoPreviewUrl(url);
+      toast.success('Pipeline complete — stabilized & detected video ready');
+      loadVideos();
+    } catch (err) {
+      const msg = err?.response?.data?.detail || err?.message || 'Pipeline failed';
+      toast.error(typeof msg === 'string' ? msg : 'Pipeline failed');
+    } finally {
+      setProcessing(false);
+    }
   };
 
   const handleModuleClick = (mod) => {
@@ -652,12 +680,13 @@ export default function Dashboard() {
               View Telemetry & Analytics
             </button>
             <button
-              onClick={() => videoId && axios.post(`${API}/pipeline/${videoId}/run`, {}, { withCredentials: true }).then(() => toast.success('Pipeline started')).catch(() => toast.error('Pipeline failed'))}
-              disabled={!videoId}
-              className="w-full rounded-xl text-white font-semibold py-3 transition-all pill-lift mt-3"
+              data-testid="run-pipeline-btn"
+              onClick={handleRunPipeline}
+              disabled={!videoId || processing}
+              className="w-full rounded-xl text-white font-semibold py-3 transition-all pill-lift mt-3 disabled:opacity-50"
               style={{ background: 'linear-gradient(135deg, #FF4500 0%, #FF6A2C 100%)' }}
             >
-              Run Pipeline
+              {processing ? 'Processing…' : 'Run Pipeline'}
             </button>
           </aside>
         </div>

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { Button } from '@/components/ui/button';
 import {
-  LineChart, Line, BarChart, Bar, AreaChart, Area,
+  LineChart, Line, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
 } from 'recharts';
 import { ArrowLeft, TrendUp, Cube, Clock, Play, Pause, FileVideo, DownloadSimple } from '@phosphor-icons/react';
@@ -27,7 +27,6 @@ export default function Analysis() {
   const videoIdFromUrl = params.get('video') || null;
 
   const jitterChartRef = useRef(null);
-  const qualityChartRef = useRef(null);
   const displacementChartRef = useRef(null);
 
   useEffect(() => {
@@ -143,22 +142,6 @@ export default function Analysis() {
     });
   }, [beforeFrames, afterFrames]);
 
-  const detectionQualityData = useMemo(() => {
-    if (!afterFrames.length && !beforeFrames.length) return [];
-    const total = Math.max(beforeFrames.length, afterFrames.length);
-    const beforeDetections = beforeFrames.filter(f => (f.detection_count ?? 0) > 0).length;
-    const afterDetections = afterFrames.filter(f => (f.detection_count ?? 0) > 0).length;
-    const avgConfBefore = beforeFrames.length
-      ? beforeFrames.reduce((acc, f) => acc + (f.avg_confidence ?? 0), 0) / beforeFrames.length
-      : 0;
-    const avgConfAfter = afterFrames.length
-      ? afterFrames.reduce((acc, f) => acc + (f.avg_confidence ?? 0), 0) / afterFrames.length
-      : 0;
-    return [
-      { metric: 'Detections', before: beforeDetections, after: afterDetections },
-      { metric: 'Avg Confidence', before: Math.round(avgConfBefore * 100), after: Math.round(avgConfAfter * 100) },
-    ];
-  }, [beforeFrames, afterFrames]);
 
   const downloadChart = useCallback(async (ref, name) => {
     if (!ref.current) return;
@@ -329,53 +312,28 @@ export default function Analysis() {
                   </ResponsiveContainer>
                 </div>
 
-                {/* Detection Quality & Displacement */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                  <div ref={qualityChartRef} className="rounded-2xl border border-black/10 p-6 bg-white" data-testid="quality-chart">
-                    <div className="flex items-center justify-between mb-4">
-                      <div>
-                        <div className="text-xs font-mono tracking-widest text-[#FF6A2C]">// QUALITY</div>
-                        <h3 className="text-lg font-bold text-black mt-1">Detection Quality Metrics</h3>
-                      </div>
-                      <Button size="sm" variant="outline" onClick={() => downloadChart(qualityChartRef, 'detection_quality')}>
-                        <DownloadSimple size={14} weight="bold" className="mr-1" /> Save Image
-                      </Button>
+                {/* Frame Displacement */}
+                <div ref={displacementChartRef} className="rounded-2xl border border-black/10 p-6 bg-white" data-testid="displacement-chart">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <div className="text-xs font-mono tracking-widest text-[#FF4500]">// MOTION</div>
+                      <h3 className="text-xl font-bold text-black mt-1 mb-4">Frame Displacement Over Time</h3>
                     </div>
-                    <ResponsiveContainer width="100%" height={240}>
-                      <BarChart data={detectionQualityData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.06)" />
-                        <XAxis dataKey="metric" stroke="#888" style={{ fontSize: '11px' }} />
-                        <YAxis stroke="#888" style={{ fontSize: '11px' }} />
-                        <Tooltip contentStyle={{ backgroundColor: '#fff', border: '1px solid #FF4500', borderRadius: 12 }} />
-                        <Legend />
-                        <Bar dataKey="before" fill="#FF1A8C" radius={[6, 6, 0, 0]} name="Before" />
-                        <Bar dataKey="after" fill="#FF4500" radius={[6, 6, 0, 0]} name="After" />
-                      </BarChart>
-                    </ResponsiveContainer>
+                    <Button size="sm" variant="outline" onClick={() => downloadChart(displacementChartRef, 'frame_displacement')}>
+                      <DownloadSimple size={14} weight="bold" className="mr-1" /> Save Image
+                    </Button>
                   </div>
-
-                  <div ref={displacementChartRef} className="rounded-2xl border border-black/10 p-6 bg-white" data-testid="displacement-chart">
-                    <div className="flex items-center justify-between mb-4">
-                      <div>
-                        <div className="text-xs font-mono tracking-widest text-[#FF4500]">// MOTION</div>
-                        <h3 className="text-xl font-bold text-black mt-1 mb-4">Frame Displacement Over Time</h3>
-                      </div>
-                      <Button size="sm" variant="outline" onClick={() => downloadChart(displacementChartRef, 'frame_displacement')}>
-                        <DownloadSimple size={14} weight="bold" className="mr-1" /> Save Image
-                      </Button>
-                    </div>
-                    <ResponsiveContainer width="100%" height={240}>
-                      <LineChart data={chartData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.06)" />
-                        <XAxis dataKey="frame" stroke="#888" style={{ fontSize: '11px' }} />
-                        <YAxis stroke="#888" style={{ fontSize: '11px' }} />
-                        <Tooltip contentStyle={{ backgroundColor: '#fff', border: '1px solid #FF2E63', borderRadius: 12 }} />
-                        <Legend />
-                        <Line type="monotone" dataKey="displacement_before" stroke="#FF1A8C" strokeWidth={2.5} dot={false} name="Before Stabilization" />
-                        <Line type="monotone" dataKey="displacement_after" stroke="#FF6A2C" strokeWidth={2.5} dot={false} name="After Stabilization" />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <ResponsiveContainer width="100%" height={280}>
+                    <LineChart data={chartData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(0,0,0,0.06)" />
+                      <XAxis dataKey="frame" stroke="#888" style={{ fontSize: '11px' }} />
+                      <YAxis stroke="#888" style={{ fontSize: '11px' }} />
+                      <Tooltip contentStyle={{ backgroundColor: '#fff', border: '1px solid #FF2E63', borderRadius: 12 }} />
+                      <Legend />
+                      <Line type="monotone" dataKey="displacement_before" stroke="#FF1A8C" strokeWidth={2.5} dot={false} name="Before Stabilization" />
+                      <Line type="monotone" dataKey="displacement_after" stroke="#FF6A2C" strokeWidth={2.5} dot={false} name="After Stabilization" />
+                    </LineChart>
+                  </ResponsiveContainer>
                 </div>
               </div>
             </section>

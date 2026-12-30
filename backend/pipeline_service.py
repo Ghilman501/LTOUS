@@ -315,15 +315,6 @@ def run_stabilization(
     # Get output file info
     output_size = output_path.stat().st_size if output_path.exists() else 0
 
-    # Generate telemetry for the STABILIZED video (after)
-    telemetry_after = generate_telemetry(
-        video_path=output_path,
-        algorithm="blue_guard_tracking",
-        strength=SMOOTH_ALPHA,
-        confidence_threshold=0.7,
-        iou_threshold=0.5,
-    )
-
     # Generate telemetry for the ORIGINAL input video (before)
     telemetry_before = generate_telemetry(
         video_path=input_path,
@@ -331,6 +322,20 @@ def run_stabilization(
         strength=SMOOTH_ALPHA,
         confidence_threshold=0.7,
         iou_threshold=0.5,
+        processing_time_sec=elapsed,
+    )
+
+    # Generate telemetry for the STABILIZED video (after), referencing "before"
+    # motion so jitter_before/after are comparable per frame.
+    before_motions = [{"mag": f["jitter_before"]} for f in telemetry_before.get("frames", [])]
+    telemetry_after = generate_telemetry(
+        video_path=output_path,
+        algorithm="blue_guard_tracking",
+        strength=SMOOTH_ALPHA,
+        confidence_threshold=0.7,
+        iou_threshold=0.5,
+        processing_time_sec=elapsed,
+        reference_motions=before_motions,
     )
 
     # Save both telemetry sets
@@ -368,46 +373,124 @@ def run_stabilization(
     }
 
 
+def _motion_series_from_video(video_path: Optional[Path], max_frames: int = 600) -> Dict[str, Any]:
+    """
+    Compute per-frame global motion (dx, dy, magnitude) from the actual video.
+    Uses phase correlation on downscaled grayscale frames (fast, deterministic).
+    """
+    if video_path is None:
+        return {"fps": 30.0, "total_frames": 0, "motions": []}
+    path = Path(video_path)
+    if not path.exists():
+        return {"fps": 30.0, "total_frames": 0, "motions": []}
+
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        return {"fps": 30.0, "total_frames": 0, "motions": []}
+
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+
+    motions = []
+    prev_gray = None
+    frame_idx = 0
+    # sample stride so very long videos stay cheap
+    stride = max(1, total_frames // max_frames) if total_frames > 0 else 1
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        if frame_idx % stride != 0:
+            frame_idx += 1
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray = cv2.resize(gray, (320, 180), interpolation=cv2.INTER_AREA)
+        gray = gray.astype(np.float32)
+
+        dx = dy = 0.0
+        if prev_gray is not None:
+            (shift, _resp) = cv2.phaseCorrelate(prev_gray, gray)
+            dx = float(shift[0])
+            dy = float(shift[1])
+        motions.append({"dx": dx, "dy": dy, "mag": float((dx * dx + dy * dy) ** 0.5)})
+        prev_gray = gray
+        frame_idx += 1
+        if len(motions) >= max_frames:
+            break
+
+    cap.release()
+    if total_frames <= 0:
+        total_frames = frame_idx
+    return {"fps": fps or 30.0, "total_frames": total_frames, "motions": motions, "stride": stride}
+
+
 def generate_telemetry(
     video_path: Optional[Path],
     algorithm: str,
     strength: float,
     confidence_threshold: float,
     iou_threshold: float,
+    processing_time_sec: float = 0.0,
+    reference_motions: Optional[List[Dict[str, float]]] = None,
 ) -> Dict[str, Any]:
     """
-    Generate structured per-frame telemetry (placeholder with realistic mock data).
+    Generate per-frame telemetry derived from the actual video.
+    - jitter = frame-to-frame global motion magnitude (px, on downscaled frame)
+    - before: measured on the original/input video
+    - after:  measured on the stabilized/output video
+    This makes analysis video-specific instead of identical mock data.
     """
-    total_frames = 120
-    fps = 30.0
-    processing_time_sec = 45.2
+    measured = _motion_series_from_video(video_path)
+    fps = float(measured["fps"] or 30.0)
+    total_frames = int(measured["total_frames"] or 0)
+    motions = measured["motions"]
 
+    # If the video couldn't be read, return an honest empty telemetry.
+    if not motions:
+        return {
+            "summary": {
+                "total_frames": total_frames,
+                "fps": fps,
+                "jitter_reduction_pct": 0.0,
+                "avg_jitter_before": 0.0,
+                "avg_jitter_after": 0.0,
+                "frames_with_detections": 0,
+                "low_confidence_frames": [],
+                "processing_time_sec": round(float(processing_time_sec or 0.0), 2),
+            },
+            "frames": [],
+        }
+
+    # reference_motions = "before" motion series (same length) when computing "after"
+    ref = reference_motions or []
     frames = []
     low_confidence_frames = []
     frames_with_detections = 0
     total_jitter_before = 0.0
     total_jitter_after = 0.0
 
-    import random
-    random.seed(42)
-
-    for i in range(total_frames):
+    for i, m in enumerate(motions):
         frame_number = i + 1
         timestamp_ms = round((i / fps) * 1000, 2)
+        motion_mag = float(m["mag"])
+        dx = round(float(m["dx"]), 3)
+        dy = round(float(m["dy"]), 3)
 
-        jitter_before = round(random.uniform(2.0, 12.0), 2)
-        jitter_after = round(max(0.1, jitter_before * random.uniform(0.05, 0.35)), 2)
+        if ref and i < len(ref):
+            jitter_before = float(ref[i]["mag"])
+            jitter_after = motion_mag
+        else:
+            # "before" view: the motion is the jitter itself
+            jitter_before = motion_mag
+            jitter_after = motion_mag
 
-        dx = round(random.uniform(-5.0, 5.0), 2)
-        dy = round(random.uniform(-5.0, 5.0), 2)
+        jitter_before = round(jitter_before, 4)
+        jitter_after = round(jitter_after, 4)
 
-        detection_count = random.randint(0, 5)
-        if detection_count > 0:
-            frames_with_detections += 1
-
-        avg_confidence = round(random.uniform(0.65, 0.98), 2) if detection_count > 0 else None
-        if avg_confidence is not None and avg_confidence < 0.80:
-            low_confidence_frames.append(frame_number)
+        # detection/confidence are not measured here (detection is a separate pipeline)
+        detection_count = 0
+        avg_confidence = None
 
         total_jitter_before += jitter_before
         total_jitter_after += jitter_after
@@ -423,20 +506,25 @@ def generate_telemetry(
             "avg_confidence": avg_confidence,
         })
 
-    avg_jitter_before = round(total_jitter_before / total_frames, 2)
-    avg_jitter_after = round(total_jitter_after / total_frames, 2)
-    jitter_reduction_pct = round(((avg_jitter_before - avg_jitter_after) / avg_jitter_before) * 100, 1)
+    n = len(frames)
+    avg_jitter_before = round(total_jitter_before / n, 4) if n else 0.0
+    avg_jitter_after = round(total_jitter_after / n, 4) if n else 0.0
+    if avg_jitter_before > 0:
+        jitter_reduction_pct = round(((avg_jitter_before - avg_jitter_after) / avg_jitter_before) * 100, 2)
+    else:
+        jitter_reduction_pct = 0.0
+    jitter_reduction_pct = max(-100.0, min(100.0, jitter_reduction_pct))
 
     return {
         "summary": {
             "total_frames": total_frames,
-            "fps": fps,
+            "fps": round(fps, 3),
             "jitter_reduction_pct": jitter_reduction_pct,
             "avg_jitter_before": avg_jitter_before,
             "avg_jitter_after": avg_jitter_after,
             "frames_with_detections": frames_with_detections,
             "low_confidence_frames": low_confidence_frames,
-            "processing_time_sec": processing_time_sec,
+            "processing_time_sec": round(float(processing_time_sec or 0.0), 2),
         },
         "frames": frames,
     }

@@ -278,11 +278,11 @@ export default function StreamManager() {
                       <Clock size={12} weight="bold" />
                       {new Date(video.upload_time).toLocaleString()}
                     </div>
-                    <div className="mt-4 flex items-center gap-2">
+                    <div className="mt-4 grid grid-cols-2 gap-2">
                       <button
                         data-testid={`download-${video.video_id}`}
                         onClick={() => handleDownload(video)}
-                        className="flex-1 px-3 py-2 rounded-lg bg-black/5 hover:bg-black/10 text-sm font-medium text-black transition-colors flex items-center justify-center gap-1.5"
+                        className="px-3 py-2 rounded-lg bg-black/5 hover:bg-black/10 text-sm font-medium text-black transition-colors flex items-center justify-center gap-1.5"
                         title="Download original file"
                       >
                         <Download size={14} weight="bold" />
@@ -291,7 +291,7 @@ export default function StreamManager() {
                       <button
                         data-testid={`convert-${video.video_id}`}
                         onClick={() => { setConvertVideo(video); setSelectedFormat('mp4'); }}
-                        className="flex-1 px-3 py-2 rounded-lg bg-black/5 hover:bg-black/10 text-sm font-medium text-black transition-colors flex items-center justify-center gap-1.5"
+                        className="px-3 py-2 rounded-lg bg-black/5 hover:bg-black/10 text-sm font-medium text-black transition-colors flex items-center justify-center gap-1.5"
                       >
                         <DownloadSimple size={14} weight="bold" />
                         Convert
@@ -299,10 +299,18 @@ export default function StreamManager() {
                       <button
                         data-testid={`stabilize-${video.video_id}`}
                         onClick={() => navigate(`/stabilize?video=${video.video_id}`)}
-                        className="flex-1 px-3 py-2 rounded-lg text-white text-sm font-semibold transition-all"
+                        className="px-3 py-2 rounded-lg text-white text-sm font-semibold transition-all"
                         style={{ background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)' }}
                       >
                         Stabilize
+                      </button>
+                      <button
+                        data-testid={`detect-${video.video_id}`}
+                        onClick={() => navigate(`/detection?video=${video.video_id}`)}
+                        className="px-3 py-2 rounded-lg text-white text-sm font-semibold transition-all"
+                        style={{ background: 'linear-gradient(135deg, #FF4500 0%, #FF1A8C 100%)' }}
+                      >
+                        Detect
                       </button>
                       <button
                         data-testid={`delete-${video.video_id}`}

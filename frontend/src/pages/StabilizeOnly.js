@@ -6,7 +6,7 @@ import { Slider } from '@/components/ui/slider';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import {
   ArrowLeft, Play, FastForward, Rewind, Pause, Target, FlagBanner, ArrowsClockwise,
-  Download, FileVideo, CheckCircle
+  Download, FileVideo, CheckCircle, Upload
 } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
@@ -43,6 +43,8 @@ export default function StabilizeOnly() {
   const [exporting, setExporting] = useState(false);
   const [videoInfo, setVideoInfo] = useState(null);
   const [videoKey, setVideoKey] = useState(0);
+  const [videos, setVideos] = useState([]);
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
     if (!playing) return;
@@ -66,11 +68,16 @@ export default function StabilizeOnly() {
     return () => clearInterval(id);
   }, [processing]);
 
-  // Load video info
-  useEffect(() => {
-    if (!videoId || !user) return;
-    loadVideoInfo();
-  }, [videoId, user]);
+  const loadVideos = async () => {
+    if (!user) return;
+    try {
+      const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
+      setVideos(data.videos || []);
+      return data.videos || [];
+    } catch (_) {
+      return [];
+    }
+  };
 
   const loadVideoInfo = async () => {
     try {
@@ -79,6 +86,39 @@ export default function StabilizeOnly() {
       setVideoInfo(video);
     } catch (_) {
       // Video may not be in list yet, that's ok
+    }
+  };
+
+  // Load video info
+  useEffect(() => {
+    if (!videoId || !user) return;
+    loadVideoInfo();
+  }, [videoId, user]);
+
+  useEffect(() => {
+    if (user) {
+      loadVideos();
+    }
+  }, [user]);
+
+  const handleVideoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
+      toast.success(`Uploaded ${file.name}`);
+      const updatedVideos = await loadVideos();
+      const newVideo = updatedVideos.find(v => v.filename === file.name);
+      if (newVideo) {
+        navigate(`/stabilize?video=${newVideo.video_id}`);
+      }
+    } catch (err) {
+      toast.error('Upload failed');
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -156,12 +196,16 @@ export default function StabilizeOnly() {
     setExporting(true);
     try {
       const url = `${API}/stabilize/${videoId}/export?format=${encodeURIComponent(exportFormat)}`;
+      const res = await axios.post(url, {}, { withCredentials: true, responseType: 'blob' });
+      const blob = new Blob([res.data], { type: res.headers?.['content-type'] || 'application/octet-stream' });
+      const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = url;
+      link.href = blobUrl;
       link.download = stabilizedVideo?.filename || `stabilized_${videoId}.${exportFormat}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
+      URL.revokeObjectURL(blobUrl);
       toast.success(`Exporting as .${exportFormat}`);
     } catch (err) {
       toast.error('Export failed');
@@ -251,15 +295,23 @@ export default function StabilizeOnly() {
                 controls
               />
             ) : (
-              <img
-                src="https://images.pexels.com/photos/24244227/pexels-photo-24244227.jpeg"
-                alt="Mission Footage"
-                className="w-full h-full object-cover"
-                style={{
-                  transform: `translate(${Math.sin(currentFrame / 10) * (1 - strength[0]) * 12}px, ${Math.cos(currentFrame / 8) * (1 - strength[0]) * 8}px)`,
-                  transition: 'transform 0.15s ease'
-                }}
-              />
+              <label className="cursor-pointer flex flex-col items-center justify-center h-full w-full p-12">
+                <input
+                  type="file"
+                  accept="video/*"
+                  onChange={handleVideoUpload}
+                  className="hidden"
+                />
+                <div className="w-48 h-48 rounded-2xl border-2 border-dashed border-white/15 hover:border-[#FF2E63] flex flex-col items-center justify-center gap-3 transition-colors">
+                  <Upload size={32} weight="bold" className="text-white" />
+                  {uploading ? (
+                    <div className="text-white font-bold animate-pulse">Uploading…</div>
+                  ) : (
+                    <div className="text-white font-bold">Click to upload</div>
+                  )}
+                  <div className="text-white/40 text-sm">or, drag and drop a file here</div>
+                </div>
+              </label>
             )}
             {/* Stabilization grid */}
             <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: 0.12 }}>
@@ -301,29 +353,28 @@ export default function StabilizeOnly() {
                   <h3 className="text-white font-bold text-lg">Stabilized Video Ready</h3>
                   <p className="text-white/60 text-sm mt-1">{stabilizedVideo.filename}</p>
                 </div>
-              <div className="flex items-center gap-2 text-xs text-white/60">
-                <span className="flex items-center gap-1">
-                  <FileVideo size={12} weight="bold" color="#FF2E63" />
-                  STABILIZED
-                </span>
+                <div className="flex items-center gap-2 text-xs text-white/60">
+                  <span className="flex items-center gap-1">
+                    <FileVideo size={12} weight="bold" color="#FF2E63" />
+                    STABILIZED
+                  </span>
+                </div>
               </div>
 
               {/* Stabilized Video Preview */}
-              {stabilizedVideo && (
-                <div className="mt-4 rounded-xl border border-white/10 p-4 bg-black/20">
-                  <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
-                    <video
-                      key={videoKey}
-                      src={`${API}/videos/${videoId}/stream`}
-                      className="w-full h-full object-cover"
-                      controls
-                    />
-                  </div>
-                  <div className="text-xs text-white/60 font-mono text-center mb-2">
-                    {stabilizedVideo.filename}
-                  </div>
+              <div className="mb-4 rounded-xl border border-white/10 p-4 bg-black/20">
+                <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
+                  <video
+                    key={videoKey}
+                    src={`${API}/videos/${videoId}/stream`}
+                    className="w-full h-full object-cover"
+                    controls
+                  />
                 </div>
-              )}
+                <div className="text-xs text-white/60 font-mono text-center">
+                  {stabilizedVideo.filename}
+                </div>
+              </div>
 
               <div className="grid grid-cols-5 gap-2 mb-4">
                 {EXPORT_FORMATS.map(f => (
@@ -348,7 +399,6 @@ export default function StabilizeOnly() {
                 {exporting ? <ArrowsClockwise size={16} weight="bold" className="animate-spin" /> : <Download size={16} weight="bold" />}
                 {exporting ? 'Exporting…' : `Export as .${exportFormat}`}
               </Button>
-            </div>
             </div>
           )}
         </main>
