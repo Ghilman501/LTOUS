@@ -1,5 +1,5 @@
-from pathlib import Path
 import json
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -12,14 +12,57 @@ from pipeline_service import generate_telemetry, load_telemetry, load_telemetry_
 router = APIRouter(prefix="/api/v1/analysis", tags=["analysis"])
 
 
-def _is_mock_telemetry(t: dict) -> bool:
-    """Detect old hardcoded mock telemetry (same numbers for every video)."""
-    s = (t or {}).get("summary") or {}
+def _is_mock_or_empty(t: dict) -> bool:
+    """Detect old hardcoded mock telemetry or broken empty telemetry."""
+    if not t or not (t.get("frames") or []):
+        return True
+    s = t.get("summary") or {}
     return (
         s.get("total_frames") == 120
         and float(s.get("fps") or 0) == 30.0
         and float(s.get("processing_time_sec") or 0) == 45.2
     )
+
+
+def _empty_telemetry() -> dict:
+    return {
+        "summary": {
+            "total_frames": 0,
+            "fps": 0.0,
+            "jitter_reduction_pct": 0.0,
+            "avg_jitter_before": 0.0,
+            "avg_jitter_after": 0.0,
+            "frames_with_detections": 0,
+            "total_detections": 0,
+            "unique_tracks": 0,
+            "avg_confidence": None,
+            "low_confidence_frames": [],
+            "processing_time_sec": 0.0,
+        },
+        "frames": [],
+    }
+
+
+def _find_latest_detection_stats(user_id: int, video_id: str):
+    """Find newest valid detection/tracking stats JSON across both detected and stabilized dirs."""
+    candidates = [
+        Path("outputs/detected") / str(user_id) / video_id / "detection_stats.json",
+        Path("outputs/stabilized") / str(user_id) / video_id / f"{video_id}_stats.json",
+    ]
+    valid = []
+    for p in candidates:
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and ("per_frame" in data or "total_detections" in data):
+                valid.append((p.stat().st_mtime, data))
+        except (OSError, json.JSONDecodeError):
+            continue
+    if not valid:
+        return None
+    valid.sort(key=lambda item: item[0], reverse=True)
+    return valid[0][1]
 
 
 @router.get("/{video_id}")
@@ -29,7 +72,7 @@ def get_analysis(
     db: Session = Depends(get_db),
 ):
     """
-    Return before/after analysis data for a stabilized video.
+    Return before/after analysis data for a video.
     Strictly scoped to current_user.id ownership.
     """
     video = (
@@ -40,33 +83,37 @@ def get_analysis(
     if not video:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
 
-    # Load saved telemetry (after/before). Recompute from real video files when
-    # missing or when it's the old identical mock data.
+    after_tel_file = Path("outputs") / str(current_user.id) / video_id / "telemetry.json"
+    before_tel_file = Path("outputs") / str(current_user.id) / f"{video_id}_before" / "telemetry.json"
+
     telemetry_after = load_telemetry(current_user.id, video_id)
-    before_path = f"outputs/{current_user.id}/{video_id}_before/telemetry.json"
-    telemetry_before = load_telemetry_from_path(before_path)
+    telemetry_before = load_telemetry_from_path(str(before_tel_file))
 
     original_path = Path(video.file_path) if video.file_path else None
     stabilized_path = Path(video.stabilized_path) if video.stabilized_path else None
 
+    stab_is_newer = False
+    if stabilized_path and stabilized_path.is_file() and after_tel_file.is_file():
+        try:
+            stab_is_newer = stabilized_path.stat().st_mtime > after_tel_file.stat().st_mtime
+        except OSError:
+            stab_is_newer = False
+
     need_recompute = (
-        telemetry_before is None
-        or telemetry_after is None
-        or _is_mock_telemetry(telemetry_before)
-        or _is_mock_telemetry(telemetry_after)
+        _is_mock_or_empty(telemetry_before)
+        or _is_mock_or_empty(telemetry_after)
+        or stab_is_newer
     )
 
     if need_recompute:
-        # Prefer real files: before = original (or stabilized as fallback),
-        # after = stabilized (or original as fallback).
-        before_src = original_path if original_path and original_path.exists() else stabilized_path
-        after_src = stabilized_path if stabilized_path and stabilized_path.exists() else original_path
+        before_src = original_path if original_path and original_path.is_file() else stabilized_path
+        after_src = stabilized_path if stabilized_path and stabilized_path.is_file() else original_path
 
         telemetry_before = generate_telemetry(
             video_path=before_src,
             algorithm="blue_guard_tracking",
             strength=0.7,
-            confidence_threshold=0.7,
+            confidence_threshold=0.25,
             iou_threshold=0.5,
         )
         before_motions = [{"mag": f["jitter_before"]} for f in telemetry_before.get("frames", [])]
@@ -74,64 +121,49 @@ def get_analysis(
             video_path=after_src,
             algorithm="blue_guard_tracking",
             strength=0.7,
-            confidence_threshold=0.7,
+            confidence_threshold=0.25,
             iou_threshold=0.5,
             reference_motions=before_motions,
         )
 
-        # Persist recomputed telemetry so we don't recompute on every request.
         try:
-            out_dir = Path("outputs") / str(current_user.id) / video_id
-            out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / "telemetry.json").write_text(__import__("json").dumps(telemetry_after, indent=2), encoding="utf-8")
-            before_dir = Path("outputs") / str(current_user.id) / f"{video_id}_before"
-            before_dir.mkdir(parents=True, exist_ok=True)
-            (before_dir / "telemetry.json").write_text(__import__("json").dumps(telemetry_before, indent=2), encoding="utf-8")
-        except Exception:
+            if telemetry_after.get("frames"):
+                after_tel_file.parent.mkdir(parents=True, exist_ok=True)
+                after_tel_file.write_text(json.dumps(telemetry_after, indent=2), encoding="utf-8")
+            if telemetry_before.get("frames"):
+                before_tel_file.parent.mkdir(parents=True, exist_ok=True)
+                before_tel_file.write_text(json.dumps(telemetry_before, indent=2), encoding="utf-8")
+        except OSError:
             pass
 
-    # If no telemetry exists yet (no readable video), return empty honest data.
     if telemetry_before is None:
-        telemetry_before = {
-            "summary": {
-                "total_frames": 0, "fps": 0.0, "jitter_reduction_pct": 0.0,
-                "avg_jitter_before": 0.0, "avg_jitter_after": 0.0,
-                "frames_with_detections": 0, "low_confidence_frames": [],
-                "processing_time_sec": 0.0,
-            },
-            "frames": [],
-        }
+        telemetry_before = _empty_telemetry()
     if telemetry_after is None:
-        telemetry_after = {
-            "summary": {
-                "total_frames": 0, "fps": 0.0, "jitter_reduction_pct": 0.0,
-                "avg_jitter_before": 0.0, "avg_jitter_after": 0.0,
-                "frames_with_detections": 0, "low_confidence_frames": [],
-                "processing_time_sec": 0.0,
-            },
-            "frames": [],
-        }
+        telemetry_after = _empty_telemetry()
 
-    # Merge real detection stats (from YOLO run) into telemetry frames so the
-    # Detection Quality chart shows actual per-video numbers instead of zeros.
-    det_stats_path = Path("outputs/detected") / str(current_user.id) / video_id / "detection_stats.json"
-    if det_stats_path.exists():
-        try:
-            det_stats = json.loads(det_stats_path.read_text(encoding="utf-8"))
-            per_frame = {p["frame"]: p for p in det_stats.get("per_frame", []) if isinstance(p, dict) and "frame" in p}
-            for t in (telemetry_before, telemetry_after):
-                frames = t.get("frames") or []
-                for i, fr in enumerate(frames, start=1):
-                    pf = per_frame.get(fr.get("frame_number", i))
-                    if pf:
-                        fr["detection_count"] = pf.get("detection_count", 0)
-                        fr["avg_confidence"] = pf.get("avg_confidence")
-                s = t.get("summary") or {}
-                s["frames_with_detections"] = det_stats.get("frames_with_detections", s.get("frames_with_detections", 0))
-                s["avg_confidence"] = det_stats.get("avg_confidence", s.get("avg_confidence"))
-                t["summary"] = s
-        except Exception:
-            pass
+    det_stats = _find_latest_detection_stats(current_user.id, video_id)
+    if det_stats:
+        per_frame = {
+            int(p["frame"]): p
+            for p in det_stats.get("per_frame", [])
+            if isinstance(p, dict) and "frame" in p
+        }
+        for i, fr in enumerate(telemetry_after.get("frames") or [], start=1):
+            fnum = int(fr.get("frame_number") or i)
+            pf = per_frame.get(fnum)
+            if pf:
+                fr["detection_count"] = pf.get("detection_count", 0)
+                fr["avg_confidence"] = pf.get("avg_confidence")
+                fr["track_ids"] = pf.get("track_ids", [])
+
+        s = telemetry_after.get("summary") or {}
+        s["frames_with_detections"] = det_stats.get(
+            "frames_with_detections", s.get("frames_with_detections", 0)
+        )
+        s["total_detections"] = det_stats.get("total_detections", s.get("total_detections", 0))
+        s["unique_tracks"] = det_stats.get("unique_tracks", s.get("unique_tracks", 0))
+        s["avg_confidence"] = det_stats.get("avg_confidence", s.get("avg_confidence"))
+        telemetry_after["summary"] = s
 
     return {
         "video_id": video_id,
@@ -146,7 +178,8 @@ def get_analysis(
             "avg_jitter_after": telemetry_after["summary"].get("avg_jitter_after", 0),
             "frames_with_detections_before": telemetry_before["summary"].get("frames_with_detections", 0),
             "frames_with_detections_after": telemetry_after["summary"].get("frames_with_detections", 0),
-            "avg_confidence": telemetry_after["summary"].get("avg_confidence", telemetry_before["summary"].get("avg_confidence")),
+            "unique_tracks": telemetry_after["summary"].get("unique_tracks", 0),
+            "avg_confidence": telemetry_after["summary"].get("avg_confidence"),
             "processing_time_sec": telemetry_after["summary"].get("processing_time_sec", 0),
         },
     }

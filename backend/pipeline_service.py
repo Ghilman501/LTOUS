@@ -1,19 +1,25 @@
-from pathlib import Path
-from typing import Any, Dict, Optional, List
 import json
+import os
+import shutil
+import subprocess
+import time
 import uuid
-from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
 
 import cv2
 import numpy as np
-import subprocess
-import os
 
 
 # ===================== ORIGINAL SETTINGS (UNCHANGED) =====================
 START_INDEX = 1
 END_INDEX = 13
-TEMP_OUT = 'temp_blue_locked.mp4'
+TEMP_OUT = 'temp_blue_locked.mp4'  # Legacy reference; stabilize_video now uses a unique temp file per job.
+
+# When True, a stray (missing guard) frame is copied through untouched instead of
+# writing a flat/black frame. Keeps the output comparable and avoids black gaps
+# before downstream detection. Set False to reproduce the original black-frame behaviour.
+PASSTHROUGH_BLANK_FRAMES = True
 
 # False = purani kharab vidX.mp4 overwrite karke nayi clean file banayega
 SKIP_EXISTING = False
@@ -105,7 +111,6 @@ def apply_clean_border(frame, guard_mask, M, dx, dy, w, h):
         borderMode=cv2.BORDER_REFLECT_101
     )
 
-    
     if BORDER_SOFTEN_KERNEL >= 3:
         k = max(3, (BORDER_SOFTEN_KERNEL // 4) | 1)
         small_bg = cv2.resize(border_bg, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA)
@@ -140,151 +145,222 @@ def apply_clean_border(frame, guard_mask, M, dx, dy, w, h):
 def stabilize_video(input_path, final_output_path):
     """
     User's original stabilization method - Blue Guard Tracking + Clean Border.
-    Unchanged from original implementation.
+    Uses a unique temp file per job so concurrent runs never collide.
     """
-    cap = cv2.VideoCapture(input_path)
+    input_p = Path(input_path)
+    final_out = Path(final_output_path)
+    final_out.parent.mkdir(parents=True, exist_ok=True)
+    temp_out = final_out.with_name(f"temp_blue_{uuid.uuid4().hex}.mp4")
+
+    cap = cv2.VideoCapture(str(input_p))
+    if not cap.isOpened():
+        print(f"    -> Skipped (could not open video): {input_p}")
+        return False
+
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     fps = cap.get(cv2.CAP_PROP_FPS)
 
-    if w == 0 or h == 0 or fps == 0:
+    if w <= 0 or h <= 0 or fps <= 0:
         cap.release()
-        print(f"    -> Skipped (invalid video): {input_path}")
+        print(f"    -> Skipped (invalid video): {input_p}")
         return False
 
-    out = cv2.VideoWriter(TEMP_OUT, cv2.VideoWriter_fourcc(*'mp4v'), fps, (w, h))
+    out = cv2.VideoWriter(str(temp_out), cv2.VideoWriter_fourcc(*'mp4v'), fps, (w, h))
+    if not out.isOpened():
+        cap.release()
+        print(f"    -> Could not open VideoWriter: {temp_out}")
+        return False
 
     center_x, center_y = w / 2.0, h / 2.0
     locked_cx, locked_cy = None, None
     kernel = np.ones((5, 5), np.uint8)
+    frames_written = 0
 
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
+    try:
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
 
-        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        mask = cv2.inRange(hsv, LOWER_BLUE, UPPER_BLUE)
+            hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+            mask = cv2.inRange(hsv, LOWER_BLUE, UPPER_BLUE)
 
-        # Clean up tiny specks (exact original)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+            # Clean up tiny specks (exact original)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
 
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-        candidates = []
-        guard_mask = np.zeros((h, w), dtype=np.uint8)
-        for cnt in contours:
-            area = cv2.contourArea(cnt)
-            if area > 150:  # ignore tiny blue noise
-                x, y, bw, bh = cv2.boundingRect(cnt)
-                candidates.append((x + bw / 2.0, y + bh / 2.0, area))
-                cv2.drawContours(guard_mask, [cnt], -1, 255, thickness=-1)
+            candidates = []
+            guard_mask = np.zeros((h, w), dtype=np.uint8)
+            for cnt in contours:
+                area = cv2.contourArea(cnt)
+                if area > 150:  # ignore tiny blue noise
+                    x, y, bw, bh = cv2.boundingRect(cnt)
+                    candidates.append((x + bw / 2.0, y + bh / 2.0, area))
+                    cv2.drawContours(guard_mask, [cnt], -1, 255, thickness=-1)
 
-        if candidates:
-            if locked_cx is None:
-                # Frame 1: Deterministic target selection (exact original)
-                chosen = select_target(candidates, SELECT_MODE, center_x, center_y)
-                locked_cx, locked_cy = chosen[0], chosen[1]
-            else:
-                # Subsequent frames: prefer matches inside MAX_JUMP_PX (exact original)
-                nearby = [
-                    c for c in candidates
-                    if np.hypot(c[0] - locked_cx, c[1] - locked_cy) <= MAX_JUMP_PX
-                ]
-                if nearby:
-                    chosen = min(nearby, key=lambda c: np.hypot(c[0] - locked_cx, c[1] - locked_cy))
-                    locked_cx = SMOOTH_ALPHA * chosen[0] + (1.0 - SMOOTH_ALPHA) * locked_cx
-                    locked_cy = SMOOTH_ALPHA * chosen[1] + (1.0 - SMOOTH_ALPHA) * locked_cy
-                else:
-                    # Re-lock instead of freezing on a dead coordinate (exact original)
+            if candidates:
+                if locked_cx is None:
+                    # Frame 1: Deterministic target selection (exact original)
                     chosen = select_target(candidates, SELECT_MODE, center_x, center_y)
                     locked_cx, locked_cy = chosen[0], chosen[1]
+                else:
+                    # Subsequent frames: prefer matches inside MAX_JUMP_PX (exact original)
+                    nearby = [
+                        c for c in candidates
+                        if np.hypot(c[0] - locked_cx, c[1] - locked_cy) <= MAX_JUMP_PX
+                    ]
+                    if nearby:
+                        chosen = min(nearby, key=lambda c: np.hypot(c[0] - locked_cx, c[1] - locked_cy))
+                        locked_cx = SMOOTH_ALPHA * chosen[0] + (1.0 - SMOOTH_ALPHA) * locked_cx
+                        locked_cy = SMOOTH_ALPHA * chosen[1] + (1.0 - SMOOTH_ALPHA) * locked_cy
+                    else:
+                        # Re-lock instead of freezing on a dead coordinate (exact original)
+                        chosen = select_target(candidates, SELECT_MODE, center_x, center_y)
+                        locked_cx, locked_cy = chosen[0], chosen[1]
 
-            dx = center_x - locked_cx
-            dy = center_y - locked_cy
-            M = np.array([[1, 0, dx], [0, 1, dy]], dtype=np.float32)
+                dx = center_x - locked_cx
+                dy = center_y - locked_cy
+                M = np.array([[1, 0, dx], [0, 1, dy]], dtype=np.float32)
 
-            locked_frame = apply_clean_border(frame, guard_mask, M, dx, dy, w, h)
-            out.write(locked_frame)
-        else:
-            # No blue guard visible in this frame (exact original)
-            locked_cx, locked_cy = None, None
-            out.write(np.zeros_like(frame))
+                locked_frame = apply_clean_border(frame, guard_mask, M, dx, dy, w, h)
+                out.write(locked_frame)
+            else:
+                # No blue guard visible in this frame (exact original)
+                locked_cx, locked_cy = None, None
+                if PASSTHROUGH_BLANK_FRAMES:
+                    out.write(frame)
+                else:
+                    out.write(np.zeros_like(frame))
 
-    cap.release()
-    out.release()
+            frames_written += 1
+    finally:
+        cap.release()
+        out.release()
 
-    # Re-encode to H.264 for full compatibility
+    if frames_written == 0 or not temp_out.is_file() or temp_out.stat().st_size == 0:
+        temp_out.unlink(missing_ok=True)
+        return False
+
+    # Re-encode to H.264 for full browser compatibility
     try:
         subprocess.run([
             'ffmpeg', '-y', '-loglevel', 'error',
-            '-i', TEMP_OUT,
+            '-i', str(temp_out),
             '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
             '-pix_fmt', 'yuv420p',
             '-movflags', '+faststart',
-            final_output_path
+            str(final_out),
         ], check=True)
-        if os.path.exists(TEMP_OUT):
-            os.remove(TEMP_OUT)
+        temp_out.unlink(missing_ok=True)
     except (FileNotFoundError, subprocess.CalledProcessError):
         print("    -> ffmpeg not found, saving raw OpenCV output directly.")
-        if os.path.exists(final_output_path):
-            os.remove(final_output_path)
-        os.rename(TEMP_OUT, final_output_path)
+        if final_out.exists():
+            final_out.unlink()
+        shutil.move(str(temp_out), str(final_out))
 
-    return True
+    return final_out.is_file() and final_out.stat().st_size > 0
 
 
 # ===================== LTOUS INTEGRATION =====================
 
 def run_ltous_pipeline(
     video_path: Optional[Path],
-    algorithm: str = "kalman",
+    algorithm: str = "blue_guard_tracking",
     strength: float = 0.8,
-    confidence_threshold: float = 0.7,
+    confidence_threshold: float = 0.25,
     iou_threshold: float = 0.5,
     user_id: Optional[int] = None,
     video_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    LTOUS Video Analytics Pipeline:
+    Real LTOUS Video Analytics Pipeline:
       1. OpenCV video stabilization (User's Blue Guard Tracking method)
-      2. YOLOv8 object detection (confidence_threshold, iou_threshold)
-      3. BoT-SORT multi-object tracking
-
-    Uses user's stabilize_video() method unchanged.
+      2. YOLOv8 object detection (weights/best.pt)
+      3. BoT-SORT multi-object tracking (botsort_cansat.yaml + canonical ID lock)
     """
-    telemetry = generate_telemetry(
-        video_path=video_path,
-        algorithm=algorithm,
-        strength=strength,
-        confidence_threshold=confidence_threshold,
-        iou_threshold=iou_threshold,
+    if video_path is None or not Path(video_path).is_file():
+        return {
+            "ok": False,
+            "pipeline": "ltous-v1",
+            "status": "failed",
+            "error": "Input video file not found",
+            "stub": False,
+        }
+
+    if user_id is not None and video_id is not None:
+        out_dir = Path("outputs/stabilized") / str(user_id) / video_id
+        final_filename = f"stabilized_detected_{video_id}.mp4"
+    else:
+        out_dir = Path("outputs/stabilized") / "misc"
+        final_filename = f"stabilized_detected_{uuid.uuid4().hex}.mp4"
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    final_path = out_dir / final_filename
+
+    det_result = run_stabilization_and_detection(
+        input_path=Path(video_path),
+        output_path=final_path,
+        conf=confidence_threshold,
+        iou=iou_threshold,
+        user_id=user_id,
+        video_id=video_id,
     )
 
-    saved_telemetry_path = None
-    if user_id is not None and video_id is not None:
-        saved_telemetry_path = save_telemetry(user_id, video_id, telemetry)
+    if not det_result.get("ok"):
+        return {
+            "ok": False,
+            "pipeline": "ltous-v1",
+            "status": "failed",
+            "error": det_result.get("error", "Pipeline failed"),
+            "stub": False,
+        }
 
+    saved_telemetry_path = None
+    telemetry = None
+    if user_id is not None and video_id is not None:
+        stats_clean = {k: val for k, val in det_result.items() if k not in {"ok", "error"}}
+        try:
+            (out_dir / f"{video_id}_stats.json").write_text(
+                json.dumps(stats_clean, indent=2), encoding="utf-8"
+            )
+        except OSError:
+            pass
+        telemetry = load_telemetry(user_id, video_id)
+        if telemetry is not None:
+            saved_telemetry_path = _telemetry_dir(user_id, video_id) / "telemetry.json"
+
+    summary = (telemetry or {}).get("summary") or {}
     return {
+        "ok": True,
         "pipeline": "ltous-v1",
-        "input_file": str(video_path) if video_path else None,
+        "input_file": str(video_path),
+        "output_path": str(final_path),
+        "output_filename": final_filename,
         "algorithm": algorithm,
+        "tracker": det_result.get("tracker", "botsort_cansat.yaml"),
         "strength": strength,
         "confidence_threshold": confidence_threshold,
         "iou_threshold": iou_threshold,
         "status": "completed",
+        "unique_tracks": det_result.get("unique_tracks", 0),
+        "total_detections": det_result.get("total_detections", 0),
         "metrics": {
-            "jitter_reduction_pct": telemetry["summary"]["jitter_reduction_pct"],
-            "frame_drop_rate": 1.8,
-            "objects_detected": telemetry["summary"]["frames_with_detections"],
-            "unique_tracks": 23,
-            "processing_time_seconds": telemetry["summary"]["processing_time_sec"],
+            "jitter_reduction_pct": summary.get("jitter_reduction_pct", 0.0),
+            "avg_jitter_before": summary.get("avg_jitter_before", 0.0),
+            "avg_jitter_after": summary.get("avg_jitter_after", 0.0),
+            "total_frames": summary.get("total_frames", det_result.get("total_frames", 0)),
+            "frames_with_detections": det_result.get("frames_with_detections", 0),
+            "unique_tracks": det_result.get("unique_tracks", 0),
+            "total_detections": det_result.get("total_detections", 0),
+            "avg_confidence": det_result.get("avg_confidence", 0.0),
+            "processing_time_seconds": summary.get("processing_time_sec", 0.0),
         },
         "telemetry_path": str(saved_telemetry_path) if saved_telemetry_path else None,
-        "stub": True,
-        "message": "Pipeline completed using user's stabilization method.",
+        "stub": False,
+        "message": "Pipeline completed: stabilization + YOLOv8 detection + BoT-SORT tracking.",
     }
 
 
@@ -293,57 +369,54 @@ def run_stabilization(
     output_path: Path,
     user_id: Optional[int] = None,
     video_id: Optional[str] = None,
+    per_frame: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Run the user's stabilize_video method on a single video file.
-    Saves stabilized output to output_path.
-    Returns metadata about the stabilization result.
+    Saves stabilized output to output_path and generates before/after telemetry.
     """
-    import time
+    input_path = Path(input_path)
+    output_path = Path(output_path)
+
     start_time = time.time()
-
     success = stabilize_video(str(input_path), str(output_path))
-
     elapsed = time.time() - start_time
 
-    if not success:
+    if not success or not output_path.is_file():
         return {
             "status": "failed",
             "error": "Invalid video file or stabilization failed",
         }
 
-    # Get output file info
-    output_size = output_path.stat().st_size if output_path.exists() else 0
+    output_size = output_path.stat().st_size
 
-    # Generate telemetry for the ORIGINAL input video (before)
+    # Telemetry for ORIGINAL input video (before)
     telemetry_before = generate_telemetry(
         video_path=input_path,
         algorithm="blue_guard_tracking",
         strength=SMOOTH_ALPHA,
-        confidence_threshold=0.7,
+        confidence_threshold=0.25,
         iou_threshold=0.5,
         processing_time_sec=elapsed,
     )
 
-    # Generate telemetry for the STABILIZED video (after), referencing "before"
-    # motion so jitter_before/after are comparable per frame.
+    # Telemetry for STABILIZED video (after), referencing "before" motion
     before_motions = [{"mag": f["jitter_before"]} for f in telemetry_before.get("frames", [])]
     telemetry_after = generate_telemetry(
         video_path=output_path,
         algorithm="blue_guard_tracking",
         strength=SMOOTH_ALPHA,
-        confidence_threshold=0.7,
+        confidence_threshold=0.25,
         iou_threshold=0.5,
         processing_time_sec=elapsed,
         reference_motions=before_motions,
     )
 
-    # Save both telemetry sets
     saved_telemetry_after_path = None
     saved_telemetry_before_path = None
     if user_id is not None and video_id is not None:
+        telemetry_after = _apply_detection_to_telemetry(telemetry_after, per_frame)
         saved_telemetry_after_path = save_telemetry(user_id, video_id, telemetry_after)
-        # Save "before" telemetry with a _before suffix dir
         before_dir = Path("outputs") / str(user_id) / f"{video_id}_before"
         before_dir.mkdir(parents=True, exist_ok=True)
         before_p = before_dir / "telemetry.json"
@@ -373,10 +446,101 @@ def run_stabilization(
     }
 
 
+def run_stabilization_and_detection(
+    input_path: Path,
+    output_path: Path,
+    conf: float = 0.25,
+    iou: float = 0.50,
+    user_id: Optional[int] = None,
+    video_id: Optional[str] = None,
+    stage_callback: Optional[Callable[[str], None]] = None,
+) -> Dict[str, Any]:
+    """
+    Combined pipeline:
+      1. Stabilize input_path into a temporary file (Blue Guard Tracking) & save clean telemetry.
+      2. Run YOLOv8 + BoT-SORT tracking on the temp file into output_path.
+      3. Merge detection/tracking stats into telemetry and save detection_stats.json.
+      4. Delete the temporary stabilized file so only the final video remains.
+    """
+    from detect_service import run_detection_with_stats
+
+    input_path = Path(input_path)
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_stab = output_path.with_name(f"temp_stab_{uuid.uuid4().hex}.mp4")
+
+    start_time = time.time()
+    try:
+        if stage_callback:
+            stage_callback("stabilizing")
+
+        stab_result = run_stabilization(
+            input_path=input_path,
+            output_path=temp_stab,
+            user_id=user_id,
+            video_id=video_id,
+        )
+        if stab_result.get("status") != "completed" or not temp_stab.is_file():
+            return {"ok": False, "error": stab_result.get("error", "Stabilization failed")}
+
+        if stage_callback:
+            stage_callback("detecting")
+
+        det_result = run_detection_with_stats(temp_stab, output_path, conf=conf, iou=iou)
+        if not det_result.get("ok"):
+            return det_result
+
+        total_elapsed = round(time.time() - start_time, 2)
+
+        if user_id is not None and video_id is not None:
+            telemetry = load_telemetry(user_id, video_id)
+            if telemetry:
+                telemetry = _apply_detection_to_telemetry(telemetry, det_result.get("per_frame"))
+                telemetry["summary"]["unique_tracks"] = det_result.get("unique_tracks", 0)
+                telemetry["summary"]["avg_confidence"] = det_result.get("avg_confidence", 0.0)
+                telemetry["summary"]["processing_time_sec"] = total_elapsed
+                save_telemetry(user_id, video_id, telemetry)
+
+            det_dir = Path("outputs/detected") / str(user_id) / video_id
+            det_dir.mkdir(parents=True, exist_ok=True)
+            stats_clean = {k: val for k, val in det_result.items() if k not in {"ok", "error"}}
+            (det_dir / "detection_stats.json").write_text(
+                json.dumps(stats_clean, indent=2), encoding="utf-8"
+            )
+
+        return det_result
+    finally:
+        temp_stab.unlink(missing_ok=True)
+
+
+def _apply_detection_to_telemetry(
+    telemetry: Dict[str, Any],
+    per_frame: Optional[List[Dict[str, Any]]],
+) -> Dict[str, Any]:
+    """Merge per-frame detection & tracking info into telemetry['frames'] by real frame_number."""
+    if not per_frame:
+        return telemetry
+
+    frames = telemetry.get("frames") or []
+    pf_map = {p["frame"]: p for p in per_frame if isinstance(p, dict) and "frame" in p}
+    for frame in frames:
+        det = pf_map.get(frame.get("frame_number"))
+        if det:
+            frame["detection_count"] = det.get("detection_count") or 0
+            frame["avg_confidence"] = det.get("avg_confidence")
+            frame["track_ids"] = det.get("track_ids", [])
+
+    telemetry["summary"]["frames_with_detections"] = sum(
+        1 for p in per_frame if p.get("detection_count")
+    )
+    return telemetry
+
+
 def _motion_series_from_video(video_path: Optional[Path], max_frames: int = 600) -> Dict[str, Any]:
     """
     Compute per-frame global motion (dx, dy, magnitude) from the actual video.
     Uses phase correlation on downscaled grayscale frames (fast, deterministic).
+    Preserves true 1-based video frame_number even when stride sampling > 1.
     """
     if video_path is None:
         return {"fps": 30.0, "total_frames": 0, "motions": []}
@@ -394,7 +558,6 @@ def _motion_series_from_video(video_path: Optional[Path], max_frames: int = 600)
     motions = []
     prev_gray = None
     frame_idx = 0
-    # sample stride so very long videos stay cheap
     stride = max(1, total_frames // max_frames) if total_frames > 0 else 1
 
     while True:
@@ -413,7 +576,12 @@ def _motion_series_from_video(video_path: Optional[Path], max_frames: int = 600)
             (shift, _resp) = cv2.phaseCorrelate(prev_gray, gray)
             dx = float(shift[0])
             dy = float(shift[1])
-        motions.append({"dx": dx, "dy": dy, "mag": float((dx * dx + dy * dy) ** 0.5)})
+        motions.append({
+            "dx": dx,
+            "dy": dy,
+            "mag": float((dx * dx + dy * dy) ** 0.5),
+            "frame_number": frame_idx + 1,
+        })
         prev_gray = gray
         frame_idx += 1
         if len(motions) >= max_frames:
@@ -439,14 +607,12 @@ def generate_telemetry(
     - jitter = frame-to-frame global motion magnitude (px, on downscaled frame)
     - before: measured on the original/input video
     - after:  measured on the stabilized/output video
-    This makes analysis video-specific instead of identical mock data.
     """
     measured = _motion_series_from_video(video_path)
     fps = float(measured["fps"] or 30.0)
     total_frames = int(measured["total_frames"] or 0)
     motions = measured["motions"]
 
-    # If the video couldn't be read, return an honest empty telemetry.
     if not motions:
         return {
             "summary": {
@@ -462,7 +628,6 @@ def generate_telemetry(
             "frames": [],
         }
 
-    # reference_motions = "before" motion series (same length) when computing "after"
     ref = reference_motions or []
     frames = []
     low_confidence_frames = []
@@ -471,8 +636,8 @@ def generate_telemetry(
     total_jitter_after = 0.0
 
     for i, m in enumerate(motions):
-        frame_number = i + 1
-        timestamp_ms = round((i / fps) * 1000, 2)
+        frame_number = int(m.get("frame_number", i + 1))
+        timestamp_ms = round(((frame_number - 1) / fps) * 1000, 2)
         motion_mag = float(m["mag"])
         dx = round(float(m["dx"]), 3)
         dy = round(float(m["dy"]), 3)
@@ -481,16 +646,11 @@ def generate_telemetry(
             jitter_before = float(ref[i]["mag"])
             jitter_after = motion_mag
         else:
-            # "before" view: the motion is the jitter itself
             jitter_before = motion_mag
             jitter_after = motion_mag
 
         jitter_before = round(jitter_before, 4)
         jitter_after = round(jitter_after, 4)
-
-        # detection/confidence are not measured here (detection is a separate pipeline)
-        detection_count = 0
-        avg_confidence = None
 
         total_jitter_before += jitter_before
         total_jitter_after += jitter_after
@@ -502,8 +662,9 @@ def generate_telemetry(
             "jitter_after": jitter_after,
             "dx": dx,
             "dy": dy,
-            "detection_count": detection_count,
-            "avg_confidence": avg_confidence,
+            "detection_count": 0,
+            "avg_confidence": None,
+            "track_ids": [],
         })
 
     n = len(frames)
@@ -579,7 +740,7 @@ def stabilize_dis(cap, strength: float):
 
 
 def bot_sort_track(detections):
-    """BoT-SORT multi-object tracking - TODO: Implement"""
+    """BoT-SORT multi-object tracking - handled via detect_service.py"""
     pass
 
 

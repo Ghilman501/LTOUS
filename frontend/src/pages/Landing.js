@@ -7,29 +7,23 @@ import { Input } from '@/components/ui/input';
 import { GoogleLogin } from '@react-oauth/google';
 import { toast } from 'sonner';
 import {
-  ArrowUp, Paperclip, Crosshair, CaretDown, Target, Sparkle,
+  ArrowUp, Paperclip, Crosshair, CaretDown, Target,
   ChartLine, Database, FilmStrip, Rocket, ShieldCheck, Flask, TrendUp
 } from '@phosphor-icons/react';
 
 const TOOLS_MENU = {
   featured: {
     title: 'Video Stabilization',
-    desc: 'Kalman Filter, Optical Flow & DIS pipeline to eliminate aerial camera jitter.',
+    desc: 'Blue Guard Tracking & RootSIFT + ECC Mosaic pipeline to eliminate aerial camera jitter.',
     icon: Target,
     route: '/stabilize',
   },
   items: [
     {
       title: 'Object Detection (YOLOv8)',
-      desc: 'Multi-class tracking with confidence & IoU threshold tuning.',
+      desc: 'BoT-SORT tracking with confidence & IoU threshold tuning.',
       icon: Crosshair,
       route: '/dashboard',
-    },
-    {
-      title: 'AI Video Query',
-      desc: 'Extract mission events and anomalies using natural language.',
-      icon: Sparkle,
-      route: '/ai-query',
     },
     {
       title: 'Stream Manager',
@@ -68,7 +62,7 @@ const SOLUTIONS_MENU = {
     },
     {
       title: 'Engineering & Research',
-      desc: 'Reproducible Kalman, Optical Flow & DIS tuning for FYP & lab teams.',
+      desc: 'Reproducible Blue Guard & RootSIFT + ECC Mosaic tuning for FYP & lab teams.',
       icon: Flask,
       route: '/stabilize',
     },
@@ -235,13 +229,6 @@ export default function Landing() {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => handleMenuItemClick('/ai-query')}
-              className="hover:text-black transition-colors py-2"
-            >
-              AI
-            </button>
 
             {/* Solutions Dropdown */}
             <div
@@ -371,50 +358,24 @@ export default function Landing() {
               AI-powered video stabilization and object tracking for CanSat missions and aerial telemetry. Built for engineering teams.
             </p>
 
-            {/* Prompt input */}
-            <div className="mt-14 max-w-3xl mx-auto">
-              <div className="bg-white rounded-3xl p-3 shadow-2xl ring-1 ring-white/40" data-testid="hero-prompt-container">
-                <div className="px-5 pt-4 pb-2 min-h-[110px] text-left">
-                  <textarea
-                    data-testid="hero-prompt-input"
-                    value={demoPrompt}
-                    onChange={(e) => setDemoPrompt(e.target.value)}
-                    placeholder="Extract clips where target confidence drops below 80% at peak altitude..."
-                    className="w-full bg-transparent text-black placeholder-black/40 text-base resize-none outline-none"
-                    rows={3}
-                  />
-                </div>
-                <div className="flex items-center justify-between px-3 pb-2">
-                  <button
-                    data-testid="hero-attach-button"
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-full border border-black/10 text-sm font-medium text-black hover:bg-black/5 transition-colors"
-                  >
-                    <Paperclip size={16} weight="bold" />
-                    Attach Mission Video
-                  </button>
-                  <button
-                    data-testid="hero-submit-button"
-                    onClick={() => { setAuthMode('register'); setShowAuthModal(true); }}
-                    className="w-11 h-11 rounded-full bg-black text-white flex items-center justify-center hover:bg-[#FF2E63] transition-colors"
-                    aria-label="Submit"
-                  >
-                    <ArrowUp size={20} weight="bold" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                {['CanSat Footage', 'Object Tracking', 'Stabilization Demo', 'Telemetry Replay'].map((chip) => (
-                  <button
-                    key={chip}
-                    data-testid={`hero-chip-${chip.toLowerCase().replace(/\s+/g, '-')}`}
-                    onClick={() => setDemoPrompt(`Show me ${chip.toLowerCase()}`)}
-                    className="px-4 py-1.5 rounded-full bg-white/20 backdrop-blur-md border border-white/30 text-white text-xs font-medium hover:bg-white/30 transition-colors"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
+            {/* Clean workspace actions */}
+            <div className="mt-12 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                data-testid="hero-get-started"
+                onClick={() => { setAuthMode('register'); setShowAuthModal(true); }}
+                className="px-8 py-4 rounded-full bg-white text-black font-bold text-sm sm:text-base pill-lift transition-all"
+              >
+                Open Workspace
+              </button>
+              <button
+                type="button"
+                data-testid="hero-signin-cta"
+                onClick={() => { setAuthMode('login'); setShowAuthModal(true); }}
+                className="px-7 py-4 rounded-full bg-white/15 backdrop-blur-md border border-white/30 text-white font-semibold text-sm sm:text-base hover:bg-white/25 transition-colors"
+              >
+                Sign In
+              </button>
             </div>
           </div>
         </div>
@@ -501,7 +462,7 @@ export default function Landing() {
 LTOUS is a final-year engineering project that turns raw aerial footage from CanSat missions into stabilized, annotated, AI-queryable intelligence.
               </p>
               <div className="mt-7 flex flex-wrap gap-2">
-                {['CanSat', 'FYP 2026', 'YOLOv8', 'Kalman', 'Recharts'].map(tag => (
+                {['CanSat', 'FYP 2026', 'YOLOv8', 'BoT-SORT', 'RootSIFT'].map(tag => (
                   <span key={tag} className="px-3 py-1.5 rounded-full bg-black/[0.04] text-black/70 text-xs font-mono">
                     {tag}
                   </span>
@@ -521,13 +482,13 @@ LTOUS is a final-year engineering project that turns raw aerial footage from Can
                 {
                   num: '02',
                   title: 'The Tech',
-                  body: 'A FastAPI + MongoDB backend powers JWT auth and async video pipelines. The React frontend layers Recharts visualizations over a streaming OpenAI GPT-5.2 query engine.',
+                  body: 'A FastAPI + SQLite backend powers auth and async video pipelines. The React frontend layers Recharts visualizations over YOLOv8, BoT-SORT, and mosaic stabilization.',
                   accent: '#FF2E63'
                 },
                 {
                   num: '03',
                   title: 'Open & Reproducible',
-                  body: 'Built as an academic project — every algorithm choice (Kalman, Optical Flow, DIS) is documented and tunable from the workspace. Export your processed data anytime.',
+                  body: 'Built as an academic project — stabilization modes (Blue Guard Tracking & RootSIFT + ECC Mosaic) are documented and selectable from the workspace. Export your processed data anytime.',
                   accent: '#FF4500'
                 },
                 {
@@ -573,7 +534,7 @@ LTOUS is a final-year engineering project that turns raw aerial footage from Can
 
       <footer className="px-8 lg:px-12 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-black/5">
         <div className="flex items-center gap-2">
-          <div className="w-5 h-5 rounded-sm fluid-gradient-static" />
+          <img src="/LTOUS_logo.png" alt="LTOUS Logo" className="w-5 h-5 rounded-sm object-contain" />
 <span className="text-sm font-bold text-black">LTOUS</span>
         </div>
         <div className="text-sm text-black/60">
@@ -600,7 +561,7 @@ LTOUS is a final-year engineering project that turns raw aerial footage from Can
               </DialogTitle>
               <DialogDescription className="text-white/90 text-sm sm:text-base mt-3">
                 {authMode === 'login'
-                  ? 'Access your mission dashboard, telemetry logs, and AI analytics tools.'
+                  ? 'Access your mission dashboard, stabilization workspace, and telemetry logs.'
                   : 'Create an account to upload mission video and analyze aerial telemetry.'}
               </DialogDescription>
             </DialogHeader>

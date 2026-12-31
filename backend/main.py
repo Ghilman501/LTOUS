@@ -1,5 +1,4 @@
 import os
-import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,9 +8,11 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr
+from sqlalchemy import text as sa_text
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from analysis import router as analysis_router
 from auth import (
     GOOGLE_CLIENT_ID,
     create_access_token,
@@ -21,21 +22,19 @@ from auth import (
     verify_password,
 )
 from database import Base, engine, get_db
-from models import User, Video, VideoStatus
-from pipeline_service import run_ltous_pipeline
-from telemetry import router as telemetry_router
-from stabilize import router as stabilize_router
-from analysis import router as analysis_router
 from detection_api import router as detection_router
+from models import User, Video, VideoStatus
 from pipeline_api import router as pipeline_router
+from pipeline_service import run_ltous_pipeline
+from stabilize import router as stabilize_router
+from telemetry import router as telemetry_router
 from videos import router as videos_router
 
 load_dotenv()
 
 Base.metadata.create_all(bind=engine)
 
-# Migration: add stabilized_path and stabilized_filename columns if missing
-from sqlalchemy import text as sa_text
+# Migration: add stabilized/detected columns if missing
 with engine.connect() as conn:
     for col_sql in [
         "ALTER TABLE videos ADD COLUMN stabilized_path VARCHAR(512)",
@@ -51,7 +50,6 @@ with engine.connect() as conn:
 
 app = FastAPI(title="LTOUS Video Analytics API", version="1.1.0")
 
-# Comma-separated CORS origins (e.g. "http://localhost:3000,http://localhost:5173")
 raw_origins = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000,http://localhost:5173")
 ALLOWED_ORIGINS = [o.strip() for o in raw_origins.split(",") if o.strip()]
 
@@ -163,7 +161,6 @@ def google_auth(payload: GoogleAuthPayload, response: Response, db: Session = De
             detail="Google id_token is required",
         )
     elif payload.email:
-        # Local dev fallback only when GOOGLE_CLIENT_ID is unset and no id_token is sent
         email = payload.email.strip().lower()
         name = (payload.name or email.split("@")[0]).strip()
     else:
@@ -211,32 +208,34 @@ def logout(response: Response):
 async def process_pipeline(
     file: Optional[UploadFile] = File(None),
     video_id: Optional[str] = Form(None),
-    algorithm: str = Form("kalman"),
+    algorithm: str = Form("blue_guard_tracking"),
     strength: float = Form(0.8),
-    confidence_threshold: float = Form(0.7),
+    confidence_threshold: float = Form(0.25),
     iou_threshold: float = Form(0.5),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Validate uploaded video & parameters, enforce 5-video Free Trial quota,
-    atomically increment videos_used after validation succeeds, and run LTOUS pipeline.
+    Runs the real LTOUS combined pipeline (Blue Guard Stabilization -> YOLOv8 -> BoT-SORT).
+    Accepts either a newly uploaded `file` or an existing `video_id`.
+    Free-tier quota is incremented only for new file uploads (existing videos were already counted).
     """
-    # 1. Pre-check quota before saving/processing
-    if current_user.plan_type != "pro" and current_user.videos_used >= current_user.free_video_limit:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "code": "FREE_LIMIT_REACHED",
-                "message": "Free trial limit of 5 videos reached. Upgrade to Pro for unlimited processing.",
-                "videos_used": current_user.videos_used,
-                "free_video_limit": current_user.free_video_limit,
-            },
-        )
-
-    # 2. Validate uploaded file extension & size before incrementing quota
     saved_path: Optional[Path] = None
+    existing_video: Optional[Video] = None
+    total_bytes = 0
+
     if file is not None:
+        if current_user.plan_type != "pro" and current_user.videos_used >= current_user.free_video_limit:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "FREE_LIMIT_REACHED",
+                    "message": f"Free trial limit of {current_user.free_video_limit} videos reached. Upgrade to Pro for unlimited processing.",
+                    "videos_used": current_user.videos_used,
+                    "free_video_limit": current_user.free_video_limit,
+                },
+            )
+
         ext = Path(file.filename or "").suffix.lower()
         if ext not in ALLOWED_VIDEO_EXTENSIONS:
             raise HTTPException(
@@ -248,7 +247,6 @@ async def process_pipeline(
         unique_name = f"{current_user.id}_{uuid.uuid4().hex}{ext}"
         saved_path = UPLOAD_DIR / unique_name
 
-        total_bytes = 0
         try:
             with saved_path.open("wb") as buffer:
                 while chunk := await file.read(1024 * 1024):
@@ -260,45 +258,37 @@ async def process_pipeline(
                         )
                     buffer.write(chunk)
         except HTTPException:
-            if saved_path.exists():
-                saved_path.unlink(missing_ok=True)
+            saved_path.unlink(missing_ok=True)
             raise
         except Exception:
-            if saved_path.exists():
-                saved_path.unlink(missing_ok=True)
+            saved_path.unlink(missing_ok=True)
             raise HTTPException(status_code=500, detail="Failed to store uploaded video")
 
-    # 3. Atomically increment videos_used for free users only after validation succeeds
-    if current_user.plan_type != "pro":
-        stmt = (
-            update(User)
-            .where(
-                User.id == current_user.id,
-                User.plan_type == "free",
-                User.videos_used < User.free_video_limit,
+        if current_user.plan_type != "pro":
+            stmt = (
+                update(User)
+                .where(
+                    User.id == current_user.id,
+                    User.plan_type == "free",
+                    User.videos_used < User.free_video_limit,
+                )
+                .values(videos_used=User.videos_used + 1)
             )
-            .values(videos_used=User.videos_used + 1)
-        )
-        result = db.execute(stmt)
-        db.commit()
-
-        if result.rowcount == 0:
-            if saved_path and saved_path.exists():
+            result = db.execute(stmt)
+            db.commit()
+            if result.rowcount == 0:
                 saved_path.unlink(missing_ok=True)
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "code": "FREE_LIMIT_REACHED",
-                    "message": "Free trial limit of 5 videos reached. Upgrade to Pro for unlimited processing.",
-                    "videos_used": current_user.videos_used,
-                    "free_video_limit": current_user.free_video_limit,
-                },
-            )
-        db.refresh(current_user)
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "code": "FREE_LIMIT_REACHED",
+                        "message": f"Free trial limit of {current_user.free_video_limit} videos reached. Upgrade to Pro for unlimited processing.",
+                        "videos_used": current_user.videos_used,
+                        "free_video_limit": current_user.free_video_limit,
+                    },
+                )
+            db.refresh(current_user)
 
-    # Save video metadata to videos table (so it appears in StreamManager)
-    pipeline_video_id = video_id
-    if saved_path is not None and file is not None:
         pipeline_video_id = uuid.uuid4().hex
         video_record = Video(
             video_id=pipeline_video_id,
@@ -307,37 +297,68 @@ async def process_pipeline(
             file_path=str(saved_path),
             file_size=total_bytes,
             mime_type=file.content_type or "video/mp4",
-            status=VideoStatus.uploaded,
+            status=VideoStatus.processing,
         )
         db.add(video_record)
         db.commit()
         db.refresh(video_record)
-
-    # 4. Run LTOUS pipeline (OpenCV stabilization + YOLOv8 + BoT-SORT)
-    pipeline_result = run_ltous_pipeline(
-        video_path=saved_path,
-        algorithm=algorithm,
-        strength=strength,
-        confidence_threshold=confidence_threshold,
-        iou_threshold=iou_threshold,
-        user_id=current_user.id,
-        video_id=pipeline_video_id,
-    )
-
-    # Update video status to completed after pipeline runs
-    if pipeline_video_id:
-        video_record = (
+    elif video_id:
+        existing_video = (
             db.query(Video)
-            .filter(Video.video_id == pipeline_video_id, Video.user_id == current_user.id)
+            .filter(Video.video_id == video_id, Video.user_id == current_user.id)
             .first()
         )
-        if video_record:
-            video_record.status = VideoStatus.completed
-            db.commit()
+        if not existing_video:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
+        saved_path = Path(existing_video.file_path)
+        if not saved_path.is_file():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video file not found on server")
+        pipeline_video_id = existing_video.video_id
+        video_record = existing_video
+        video_record.status = VideoStatus.processing
+        db.commit()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide either a video file or an existing video_id",
+        )
+
+    try:
+        pipeline_result = run_ltous_pipeline(
+            video_path=saved_path,
+            algorithm=algorithm,
+            strength=strength,
+            confidence_threshold=confidence_threshold,
+            iou_threshold=iou_threshold,
+            user_id=current_user.id,
+            video_id=pipeline_video_id,
+        )
+    except Exception as exc:
+        video_record.status = VideoStatus.failed
+        db.commit()
+        raise HTTPException(status_code=500, detail=f"Pipeline failed: {exc}")
+
+    if pipeline_result.get("ok") or pipeline_result.get("status") == "completed":
+        out_path = pipeline_result.get("output_path")
+        out_filename = pipeline_result.get("output_filename")
+        if out_path and out_filename:
+            video_record.stabilized_path = out_path
+            video_record.stabilized_filename = out_filename
+            video_record.detected_path = out_path
+            video_record.detected_filename = out_filename
+        video_record.status = VideoStatus.completed
+        db.commit()
+    else:
+        video_record.status = VideoStatus.failed
+        db.commit()
+        raise HTTPException(
+            status_code=500,
+            detail=pipeline_result.get("error") or "Pipeline failed",
+        )
 
     return {
-        "status": "processing_started",
-        "video_id": pipeline_video_id or (saved_path.stem if saved_path else None),
+        "status": "completed",
+        "video_id": pipeline_video_id,
         "pipeline_result": pipeline_result,
         "user": current_user.to_dict(),
     }
@@ -355,4 +376,114 @@ def upgrade_to_pro(
     return {
         "status": "upgraded",
         "user": current_user.to_dict(),
+    }
+
+
+from typing import Optional
+import uuid
+from pydantic import BaseModel
+from sqlalchemy import Column, Integer, String, Float, DateTime
+from database import Base
+
+
+class BillingPayment(Base):
+    __tablename__ = "payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, index=True, nullable=False)
+    txn_ref = Column(String(64), unique=True, index=True, nullable=False)
+    plan_type = Column(String(20), nullable=False, default="pro")
+    amount = Column(Float, nullable=False, default=29.0)
+    currency = Column(String(10), nullable=False, default="USD")
+    payment_method = Column(String(32), nullable=False, default="demo_card")
+    card_last4 = Column(String(4), nullable=True)
+    status = Column(String(20), nullable=False, default="succeeded")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class DemoCheckoutRequest(BaseModel):
+    plan: str = "pro"
+    payment_method: str = "demo_card"  # demo_card | jazzcash_demo | easypaisa_demo
+    card_last4: Optional[str] = "4242"
+    amount: float = 29.0
+    currency: str = "USD"
+
+
+@app.on_event("startup")
+def _ensure_billing_tables():
+    Base.metadata.create_all(bind=engine)
+
+
+@app.post("/api/v1/billing/checkout-demo")
+def billing_checkout_demo(
+    body: DemoCheckoutRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if body.plan != "pro":
+        raise HTTPException(status_code=400, detail="Unsupported plan")
+
+    Base.metadata.create_all(bind=engine)
+    now = datetime.now(timezone.utc)
+    txn_ref = f"LTOUS-{uuid.uuid4().hex[:10].upper()}"
+    last4 = (body.card_last4 or "4242")[-4:]
+
+    payment = BillingPayment(
+        user_id=current_user.id,
+        txn_ref=txn_ref,
+        plan_type="pro",
+        amount=body.amount,
+        currency=body.currency,
+        payment_method=body.payment_method,
+        card_last4=last4,
+        status="succeeded",
+        created_at=now,
+    )
+    db.add(payment)
+
+    current_user.plan_type = "pro"
+    current_user.pro_activated_at = now
+    db.commit()
+    db.refresh(current_user)
+
+    return {
+        "status": "succeeded",
+        "txn_ref": txn_ref,
+        "plan_type": "pro",
+        "amount": body.amount,
+        "currency": body.currency,
+        "payment_method": body.payment_method,
+        "card_last4": last4,
+        "created_at": now.isoformat(),
+        "user": current_user.to_dict(),
+    }
+
+
+@app.get("/api/v1/billing/history")
+def billing_history(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    Base.metadata.create_all(bind=engine)
+    rows = (
+        db.query(BillingPayment)
+        .filter(BillingPayment.user_id == current_user.id)
+        .order_by(BillingPayment.id.desc())
+        .limit(20)
+        .all()
+    )
+    return {
+        "payments": [
+            {
+                "txn_ref": r.txn_ref,
+                "plan_type": r.plan_type,
+                "amount": r.amount,
+                "currency": r.currency,
+                "payment_method": r.payment_method,
+                "card_last4": r.card_last4,
+                "status": r.status,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
     }

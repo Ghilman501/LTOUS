@@ -1,0 +1,15 @@
+tracker_type: botsort
+track_high_thresh: 0.50
+track_low_thresh: 0.10
+new_track_thresh: 0.75
+track_buffer: 120
+match_thresh: 0.90
+fuse_score: True
+
+# Camera motion compensation
+gmc_method: sparseOptFlow
+
+# Re-ID off rakha hai (dono guards ka same blue uniform hai, aur M1 par extra model error nahi aayega)
+proximity_thresh: 0.50
+appearance_thresh: 0.25
+with_reid: False

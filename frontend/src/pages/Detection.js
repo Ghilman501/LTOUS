@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import {
   ArrowLeft, Target, ArrowsClockwise,
-  Download, FileVideo, CheckCircle, Upload
+  Download, FileVideo, CheckCircle, Upload, Gear
 } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
@@ -18,11 +18,11 @@ export default function Detection() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const videoId = params.get('video');
-  const { user, runPipelineWithQuota } = useAuth();
+  const { user } = useAuth();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   const [frameRange] = useState([0, 600]);
-  const [confidenceThreshold, setConfidenceThreshold] = useState([0.5]);
+  const [confidenceThreshold, setConfidenceThreshold] = useState([0.25]);
   const [iouThreshold, setIouThreshold] = useState([0.5]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -36,6 +36,24 @@ export default function Detection() {
   const [videoKey, setVideoKey] = useState(0);
   const [videos, setVideos] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      return localStorage.getItem('ltous_theme') || 'dark';
+    } catch (_) {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ltous_theme', themeMode);
+    } catch (_) {}
+    document.documentElement.dataset.theme = themeMode;
+    document.body.dataset.theme = themeMode;
+  }, [themeMode]);
+
+  const isLight = themeMode === 'light';
 
   useEffect(() => {
     if (!playing) return;
@@ -50,12 +68,13 @@ export default function Detection() {
 
   useEffect(() => {
     if (!processing) return;
+    // Fake animation while the backend reports the real stage (see polling effect).
     const id = setInterval(() => {
       setProgress((p) => {
-        if (p >= 100) { setProcessing(false); return 100; }
-        return p + 4;
+        if (p >= 99) return 99;
+        return Math.min(99, p + 2);
       });
-    }, 180);
+    }, 400);
     return () => clearInterval(id);
   }, [processing]);
 
@@ -68,6 +87,7 @@ export default function Detection() {
     } catch (_) {
       return [];
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadVideoInfo = useCallback(async () => {
@@ -111,9 +131,11 @@ export default function Detection() {
     }
   };
 
-  // Poll detection status (stops once completed/failed)
+  // Poll detection status (stops once completed/failed).
+  // Starts immediately when a job begins (see runDetection) instead of a render late.
   useEffect(() => {
-    if (!videoId || processing || detectionStatus?.status === 'completed' || detectionStatus?.status === 'failed') return;
+    if (!videoId || !processing) return;
+    if (detectionStatus?.status === 'completed' || detectionStatus?.status === 'failed') return;
     const interval = setInterval(async () => {
       try {
         const { data } = await axios.get(`${API}/detect/${videoId}/status`, { withCredentials: true });
@@ -126,11 +148,16 @@ export default function Detection() {
           });
           setVideoKey((k) => k + 1); // remount video element to load detected file
           await loadVideoInfo(); // refresh detected_path so the stream serves the detected file
+          setProcessing(false);
+          setProgress(100);
           toast.success('Detection complete!');
         } else if (data.status === 'failed') {
           toast.error('Detection failed');
           setProcessing(false);
           setProgress(0);
+        } else if (data.status === 'processing') {
+          // Keep polling until the backend reports a terminal state
+          setProgress((p) => Math.min(99, p + 4));
         }
       } catch (_) {
         // Ignore polling errors
@@ -144,24 +171,7 @@ export default function Detection() {
       toast.error('Select a video from Stream Manager first');
       return;
     }
-    try {
-      // Check quota via pipeline endpoint (for free user limits)
-      const quota = await runPipelineWithQuota({
-        file: null,
-        video_id: videoId,
-        confidence_threshold: confidenceThreshold[0],
-        iou_threshold: iouThreshold[0],
-      });
-      if (!quota.allowed) {
-        setShowUpgradeModal(true);
-        toast.error(quota.message || 'Free trial limit reached (5/5). Upgrade to Pro!');
-        return;
-      }
-    } catch (_) {
-      // Quota check failed, proceed anyway
-    }
-
-    setProcessing(true);
+    setProcessing(false);
     setProgress(0);
     setDetectionStatus(null);
     setDetectedVideo(null);
@@ -170,6 +180,8 @@ export default function Detection() {
         withCredentials: true,
         params: { confidence: confidenceThreshold[0], iou: iouThreshold[0] },
       });
+      // Start polling only after the backend accepted the job.
+      setProcessing(true);
     } catch (err) {
       toast.error('Detection job failed to start');
       setProcessing(false);
@@ -208,14 +220,14 @@ export default function Detection() {
   }
 
   return (
-    <div className="min-h-screen dark-workspace flex flex-col" style={{ backgroundColor: '#0E0E0E', fontFamily: 'Inter, sans-serif' }}>
+    <div data-testid="detection-page" className={`min-h-screen flex flex-col ${isLight ? 'bg-white text-black' : 'dark-workspace text-white'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0E0E0E', color: isLight ? '#000000' : '#FFFFFF', fontFamily: 'Inter, sans-serif' }}>
       {/* Header */}
-      <header className="border-b border-white/5 px-6 py-3 flex items-center justify-between" style={{ backgroundColor: '#0A0A0A' }}>
+      <header className={`border-b px-6 py-3 flex items-center justify-between ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
         <div className="flex items-center gap-4">
           <button
             data-testid="back-button"
             onClick={goBackToStreams}
-            className="text-white/60 hover:text-white transition-colors flex items-center gap-2"
+            className={`transition-colors flex items-center gap-2 ${isLight ? 'text-black/70 hover:text-black' : 'text-white/60 hover:text-white'}`}
           >
             <ArrowLeft size={18} weight="bold" />
             <span className="text-sm">Streams</span>
@@ -223,11 +235,11 @@ export default function Detection() {
           <div className="text-white/30">›</div>
           <div>
             <div className="text-xs font-mono tracking-widest text-[#FF2E63]">// MODE</div>
-            <div className="text-white font-bold">Video Detection Only</div>
+            <div className="font-bold ">Video Detection Only</div>
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-white/40 font-mono">
+          <span className={`text-xs font-mono ${isLight ? 'text-black/60' : 'text-white/40'}`}>
             {videoId ? `video_id: ${videoId.slice(0, 8)}…` : 'No video selected'}
           </span>
           {detectedVideo && (
@@ -244,6 +256,54 @@ export default function Detection() {
               Save to Library
             </Button>
           )}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="header-settings-btn"
+              onClick={() => setShowSettings((s) => !s)}
+              className={`p-2 rounded-lg border transition-colors ${
+                isLight
+                  ? 'border-black/15 text-black/80 hover:bg-black/5'
+                  : 'border-white/10 text-white/70 hover:text-white hover:bg-white/10'
+              }`}
+              title="Appearance Settings"
+            >
+              <Gear size={18} weight="bold" />
+            </button>
+            {showSettings && (
+              <div
+                className={`absolute right-0 top-11 w-52 rounded-xl border shadow-2xl z-50 py-2 ${
+                  isLight
+                    ? 'bg-white border-black/15 text-black'
+                    : 'bg-[#171717] border-white/15 text-white'
+                }`}
+              >
+                <div className={`px-4 py-1.5 text-[10px] font-mono uppercase tracking-widest ${isLight ? 'text-black/50' : 'text-white/40'}`}>
+                  Theme Mode
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setThemeMode('light'); setShowSettings(false); }}
+                  className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between ${
+                    isLight ? 'bg-black/5 font-semibold text-black' : 'text-white/80 hover:bg-white/10'
+                  }`}
+                >
+                  <span>Light Mode</span>
+                  {isLight && <span>✓</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setThemeMode('dark'); setShowSettings(false); }}
+                  className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between ${
+                    !isLight ? 'bg-white/10 font-semibold text-white' : 'text-black/80 hover:bg-black/5'
+                  }`}
+                >
+                  <span>Dark Mode</span>
+                  {!isLight && <span>✓</span>}
+                </button>
+              </div>
+            )}
+          </div>
           <Button
             data-testid="run-detection-button"
             onClick={runDetection}
@@ -273,7 +333,7 @@ export default function Detection() {
             {videoInfo ? (
               <video
                 key={videoKey}
-                src={`${API}/videos/${videoId}/stream`}
+                src={`${API}/videos/${videoId}/stream?variant=${detectedVideo ? 'detected' : 'original'}&t=${videoKey}`}
                 className="w-full h-full object-cover"
                 controls
               />
@@ -288,9 +348,9 @@ export default function Detection() {
                 <div className="w-48 h-48 rounded-2xl border-2 border-dashed border-white/15 hover:border-[#FF2E63] flex flex-col items-center justify-center gap-3 transition-colors">
                   <Upload size={32} weight="bold" className="text-white" />
                   {uploading ? (
-                    <div className="text-white font-bold animate-pulse">Uploading…</div>
+                    <div className="font-bold  animate-pulse">Uploading…</div>
                   ) : (
-                    <div className="text-white font-bold">Click to upload</div>
+                    <div className="font-bold ">Click to upload</div>
                   )}
                   <div className="text-white/40 text-sm">or, drag and drop a file here</div>
                 </div>
@@ -316,7 +376,7 @@ export default function Detection() {
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// EXPORT</div>
-                  <h3 className="text-white font-bold text-lg">Detected Video Ready</h3>
+                  <h3 className="font-bold  text-lg">Detected Video Ready</h3>
                   <p className="text-white/60 text-sm mt-1">{detectedVideo.filename}</p>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-white/60">
@@ -332,7 +392,7 @@ export default function Detection() {
                 <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
                   <video
                     key={videoKey}
-                    src={`${API}/videos/${videoId}/stream`}
+                    src={`${API}/videos/${videoId}/stream?variant=${detectedVideo ? 'detected' : 'original'}&t=${videoKey}`}
                     className="w-full h-full object-cover"
                     controls
                   />
@@ -370,14 +430,14 @@ export default function Detection() {
         </main>
 
         {/* Controls Panel */}
-        <aside className="w-80 border-l border-white/5 p-6 space-y-6 overflow-y-auto" style={{ backgroundColor: '#0A0A0A' }}>
+        <aside className={`w-80 border-l p-6 space-y-6 overflow-y-auto ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
           <div data-testid="detection-controls">
             <div className="text-xs font-mono tracking-widest text-[#FF6A2C] mb-1">// MODULE</div>
-            <h3 className="text-white font-bold text-base mb-4">Object Detection (YOLOv8)</h3>
+            <h3 className="font-bold  text-base mb-4">Object Detection (YOLOv8)</h3>
             <div className="space-y-5">
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-white/70 text-sm">Confidence</label>
+                  <label className={`text-sm ${isLight ? 'text-black/80' : 'text-white/70'}`}>Confidence</label>
                   <span className="text-[#FF2E63] text-sm font-mono">{confidenceThreshold[0].toFixed(2)}</span>
                 </div>
                 <Slider
@@ -389,7 +449,7 @@ export default function Detection() {
               </div>
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-white/70 text-sm">IoU Threshold</label>
+                  <label className={`text-sm ${isLight ? 'text-black/80' : 'text-white/70'}`}>IoU Threshold</label>
                   <span className="text-[#FF2E63] text-sm font-mono">{iouThreshold[0].toFixed(2)}</span>
                 </div>
                 <Slider
@@ -399,9 +459,9 @@ export default function Detection() {
                   min={0} max={1} step={0.05}
                 />
               </div>
-              <div className="p-3 rounded-lg bg-white/5">
-                <div className="text-white/40 text-xs font-mono tracking-widest">CLASS</div>
-                <div className="text-white text-sm font-mono mt-1">Person</div>
+              <div className={`p-3 rounded-lg ${isLight ? 'bg-black/5 border border-black/10' : 'bg-white/5'}`}>
+                <div className={`text-xs font-mono tracking-widest ${isLight ? 'text-black/60' : 'text-white/40'}`}>CLASS</div>
+                <div className={`text-sm font-mono mt-1 ${isLight ? 'text-black' : 'text-white'}`}>Person</div>
               </div>
             </div>
           </div>

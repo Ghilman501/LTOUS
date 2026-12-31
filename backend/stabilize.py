@@ -5,13 +5,12 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status, Body
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from auth import get_current_user
 from database import SessionLocal, get_db
-from detect_service import CONF_THRESHOLD, IOU_THRESHOLD, run_detection_with_stats
 from models import User, Video, VideoStatus
 from pipeline_service import run_stabilization
 
@@ -52,14 +51,6 @@ def _stats_file(user_id: int, video_id: str) -> Path:
     return _get_output_dir(user_id, video_id) / f"{video_id}_stats.json"
 
 
-def _remove_file(path: Path) -> None:
-    try:
-        if path.exists():
-            path.unlink()
-    except OSError as exc:
-        logger.warning("Could not delete temp file %s: %s", path, exc)
-
-
 def _set_state(
     video_id: str,
     stage: str,
@@ -94,16 +85,14 @@ def _get_state(video_id: str, user_id: int) -> Dict[str, Any]:
 def stabilize_video_endpoint(
     video_id: str,
     background_tasks: BackgroundTasks,
-    confidence: float = Query(CONF_THRESHOLD, ge=0.0, le=1.0),
-    iou: float = Query(IOU_THRESHOLD, ge=0.0, le=1.0),
+    algorithm: str = "blue_guard",
+    payload: dict | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Single-output combined pipeline:
-    1. Stabilize video into a temporary file (Blue Guard Tracking).
-    2. Run YOLOv8 (best.pt) + BoT-SORT detection on the temp file.
-    3. Delete the temp stabilized video so only ONE final video remains on disk.
+    Stabilization-only endpoint (Blue Guard Tracking).
+    Leaves original video.file_path and video.filename untouched.
     """
     video = (
         db.query(Video)
@@ -125,91 +114,74 @@ def stabilize_video_endpoint(
     db.commit()
 
     out_dir = _get_output_dir(user_id, video_id)
-    temp_stab_path = out_dir / f"temp_stab_{video_id}.mp4"
-    final_filename = f"stabilized_detected_{video_id}.mp4"
-    final_path = out_dir / final_filename
+    stab_filename = f"stabilized_{video_id}.mp4"
+    stab_path = out_dir / stab_filename
 
-    # Purani stats aur exports hata do (final_path nahi, kyunki re-run par input_path wahi ho sakta hai)
-    sf = _stats_file(user_id, video_id)
-    _remove_file(sf)
+    # Clear stale stats, exports, and any previous detection_stats.json for this video
+    _stats_file(user_id, video_id).unlink(missing_ok=True)
+    stale_det_stats = Path("outputs/detected") / str(user_id) / video_id / "detection_stats.json"
+    stale_det_stats.unlink(missing_ok=True)
     for old_exp in out_dir.glob("*_export.*"):
-        _remove_file(old_exp)
+        old_exp.unlink(missing_ok=True)
+    if stab_path.exists() and stab_path.resolve() != input_path.resolve():
+        stab_path.unlink(missing_ok=True)
 
+    selected_algo = ((payload or {}).get("algorithm") or algorithm or "blue_guard").strip().lower()
+    if selected_algo not in {"blue_guard", "rootsift_mosaic"}:
+        selected_algo = "blue_guard"
     _set_state(video_id, stage="stabilizing")
 
-    def _run_combined_pipeline():
+    def _run_stab_only():
         session = SessionLocal()
         try:
-            try:
-                # ---------- STEP 1: TEMPORARY STABILIZATION ----------
-                _set_state(video_id, stage="stabilizing")
-                stab_result = run_stabilization(input_path, temp_stab_path, user_id, video_id)
-
-                stab_ok = (
-                    isinstance(stab_result, dict)
-                    and stab_result.get("status") == "completed"
-                    and temp_stab_path.is_file()
-                    and temp_stab_path.stat().st_size > 0
+            if selected_algo == "rootsift_mosaic":
+                try:
+                    from rootsift_mosaic import stabilize_only_mosaic
+                except ImportError:
+                    from app.services.rootsift_mosaic import stabilize_only_mosaic
+                best_pt = Path(__file__).resolve().parent / "best.pt"
+                stabilize_only_mosaic(
+                    input_video=str(input_path),
+                    output_video=str(stab_path),
+                    model_path=str(best_pt) if best_pt.exists() else "best.pt",
                 )
-                if not stab_ok:
-                    err_msg = (
-                        stab_result.get("error")
-                        if isinstance(stab_result, dict)
-                        else "Stabilization failed"
-                    )
-                    v = session.query(Video).filter(Video.video_id == video_id, Video.user_id == user_id).first()
-                    if v:
-                        v.status = VideoStatus.failed
-                        session.commit()
-                    _set_state(video_id, stage="failed", error=err_msg)
-                    return
-
-                # ---------- STEP 2: DETECTION & TRACKING -> SINGLE FINAL VIDEO ----------
-                _set_state(video_id, stage="detecting")
-                det_result = run_detection_with_stats(
-                    temp_stab_path,
-                    final_path,
-                    conf=confidence,
-                    iou=iou,
+                result = {"status": "completed", "algorithm": "rootsift_mosaic"}
+            else:
+                result = run_stabilization(
+                    input_path=input_path,
+                    output_path=stab_path,
+                    user_id=user_id,
+                    video_id=video_id,
                 )
-            finally:
-                # Alag stabilized video rakho nahi — detection ke baad foran delete
-                _remove_file(temp_stab_path)
 
             v = session.query(Video).filter(Video.video_id == video_id, Video.user_id == user_id).first()
             if not v:
                 _set_state(video_id, stage="failed", error="Video record deleted during processing")
                 return
 
-            if det_result.get("ok"):
-                stats_clean = {k: val for k, val in det_result.items() if k not in {"ok", "error"}}
+            if result.get("status") == "completed" and stab_path.is_file():
+                metrics = result.get("metrics") or {}
                 try:
-                    sf.write_text(json.dumps(stats_clean, indent=2), encoding="utf-8")
+                    _stats_file(user_id, video_id).write_text(
+                        json.dumps(metrics, indent=2), encoding="utf-8"
+                    )
                 except OSError:
                     pass
 
-                # Saare DB pointers ek hi final combined video ko point karte hain
-                v.stabilized_path = str(final_path)
-                v.stabilized_filename = final_filename
-                v.detected_path = str(final_path)
-                v.detected_filename = final_filename
-                v.file_path = str(final_path)
-                v.filename = final_filename
+                # Original file_path/filename ko overwrite nahi karna
+                v.stabilized_path = str(stab_path)
+                v.stabilized_filename = stab_filename
                 v.status = VideoStatus.completed
                 session.commit()
-                _set_state(video_id, stage="completed", stats=stats_clean)
+                _set_state(video_id, stage="completed", stats=metrics)
             else:
+                err = result.get("error") or "Stabilization failed"
                 v.status = VideoStatus.failed
                 session.commit()
-                _set_state(
-                    video_id,
-                    stage="failed",
-                    stats=det_result,
-                    error=det_result.get("error") or "Detection failed after stabilization",
-                )
+                _set_state(video_id, stage="failed", error=err)
         except Exception as exc:
             session.rollback()
-            logger.exception("Combined pipeline failed for video_id=%s", video_id)
+            logger.exception("Stabilization failed for video_id=%s", video_id)
             v = session.query(Video).filter(Video.video_id == video_id, Video.user_id == user_id).first()
             if v:
                 v.status = VideoStatus.failed
@@ -218,13 +190,13 @@ def stabilize_video_endpoint(
         finally:
             session.close()
 
-    background_tasks.add_task(_run_combined_pipeline)
+    background_tasks.add_task(_run_stab_only)
 
     return {
         "status": "processing",
         "stage": "stabilizing",
         "video_id": video_id,
-        "message": "Pipeline started: stabilizing and detecting into one output video",
+        "message": "Stabilization started (Blue Guard Tracking)",
     }
 
 
@@ -234,7 +206,7 @@ def stabilize_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Check combined stabilization + detection status."""
+    """Check stabilization status."""
     video = (
         db.query(Video)
         .filter(Video.video_id == video_id, Video.user_id == current_user.id)
@@ -248,16 +220,12 @@ def stabilize_status(
     if stage is None and video.status in (VideoStatus.completed, VideoStatus.failed):
         stage = video.status.value
 
-    output_path = video.detected_path or video.stabilized_path
-    output_filename = video.detected_filename or video.stabilized_filename
-
     return {
         "video_id": video_id,
         "status": video.status.value,
-        "stage": stage,  # "stabilizing" | "detecting" | "completed" | "failed"
-        "output_path": output_path,
-        "output_filename": output_filename,
-        # Existing frontend compatibility ke liye
+        "stage": stage,  # "stabilizing" | "completed" | "failed"
+        "output_path": video.stabilized_path,
+        "output_filename": video.stabilized_filename,
         "stabilized_path": video.stabilized_path,
         "stabilized_filename": video.stabilized_filename,
         "detected_path": video.detected_path,
@@ -274,7 +242,7 @@ def export_stabilized_video(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Export the single combined (stabilized + detected) video."""
+    """Export the stabilized video (or fallback to original if not stabilized yet)."""
     fmt = format.lower().strip(".")
     if fmt not in ALLOWED_EXPORT_FORMATS:
         raise HTTPException(
@@ -290,11 +258,11 @@ def export_stabilized_video(
     if not video:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
 
-    source_path = Path(video.detected_path or video.stabilized_path or video.file_path)
+    source_path = Path(video.stabilized_path or video.file_path)
     if not source_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video file not found on server")
 
-    base_name = Path(video.detected_filename or video.stabilized_filename or video.filename).stem
+    base_name = Path(video.stabilized_filename or video.filename).stem
 
     if fmt == "mp4" and source_path.suffix.lower() == ".mp4":
         return FileResponse(

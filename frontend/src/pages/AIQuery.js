@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { ArrowUp, Paperclip, ArrowLeft } from '@phosphor-icons/react';
@@ -6,11 +8,69 @@ import { toast } from 'sonner';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
 
+
+const detectIntent = (raw) => {
+  const q = (raw || '').toLowerCase();
+  const hasStab = /stabiliz|jitter|smooth|blue guard|dis/.test(q);
+  const hasDet = /detect|track|yolo|bot-?sort|guard|box/.test(q);
+  const hasPipe = /pipeline|whole|full|both|end.to.end/.test(q);
+  const hasAnalysis = /analy|telemetry|graph|metric|report|summary|id/.test(q);
+
+  if (hasPipe || (hasStab && hasDet)) return 'pipeline';
+  if (hasStab) return 'stabilize';
+  if (hasDet) return 'detect';
+  if (hasAnalysis) return 'analysis';
+  return 'ai_chat';
+};
+
 export default function AIQuery() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const videoId = params.get('video') || '';
+  const [detectedAction, setDetectedAction] = useState(null);
   const [query, setQuery] = useState('');
   const [response, setResponse] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const runActionForIntent = async (intent) => {
+    if (!videoId) {
+      toast.error('Select or open a video from Dashboard/Streams first');
+      return;
+    }
+    if (intent === 'stabilize') {
+      await axios.post(`${API}/stabilize/${videoId}`, {}, { withCredentials: true });
+      setResponse(`Intent: **Stabilize Only**\nStarted stabilization job for \`${videoId}\`.`);
+      setDetectedAction({ label: 'Open Stabilize Workspace', route: `/stabilize?video=${videoId}` });
+      return;
+    }
+    if (intent === 'detect') {
+      await axios.post(`${API}/detect/${videoId}`, null, { withCredentials: true, params: { confidence: 0.25, iou: 0.5 } });
+      setResponse(`Intent: **Detection & Tracking (BoT-SORT)**\nStarted detection job for \`${videoId}\`.`);
+      setDetectedAction({ label: 'Open Detection Workspace', route: `/detection?video=${videoId}` });
+      return;
+    }
+    if (intent === 'pipeline') {
+      await axios.post(`${API}/pipeline/${videoId}/run`, null, { withCredentials: true, params: { confidence: 0.25, iou: 0.5 } });
+      setResponse(`Intent: **Full Pipeline**\nStarted stabilization + detection/tracking for \`${videoId}\`.`);
+      setDetectedAction({ label: 'Open Dashboard', route: '/dashboard' });
+      return;
+    }
+    if (intent === 'analysis') {
+      const { data } = await axios.get(`${API}/analysis/${videoId}`, { withCredentials: true });
+      const comp = data?.comparison || {};
+      const afterSum = data?.after?.summary || {};
+      setResponse(
+        [
+          `Intent: **Video Analysis** (\`${videoId}\`)`,
+          `- Jitter Reduction: ${comp.jitter_reduction_pct ?? 0}%`,
+          `- Avg Jitter Before / After: ${(comp.avg_jitter_before ?? 0).toFixed(2)} px → ${(comp.avg_jitter_after ?? 0).toFixed(2)} px`,
+          `- Unique Track IDs: ${comp.unique_tracks ?? afterSum.unique_tracks ?? 0}`,
+          `- Processing Time: ${comp.processing_time_sec ?? 0}s`,
+        ].join('\n')
+      );
+      setDetectedAction({ label: 'Open Analysis Graphs', route: `/analysis?video=${videoId}` });
+    }
+  };
 
   const handleQuery = async () => {
     if (!query.trim()) {
@@ -19,12 +79,27 @@ export default function AIQuery() {
     }
     setLoading(true);
     setResponse('');
+    setDetectedAction(null);
+    const intent = detectIntent(query);
+    if (intent !== 'ai_chat' && videoId) {
+      try {
+        await runActionForIntent(intent);
+        toast.success(`Executed: ${intent}`);
+        setLoading(false);
+        return;
+      } catch (err) {
+        const msg = err?.response?.data?.detail || err?.message || 'Action failed';
+        toast.error(typeof msg === 'string' ? msg : 'Action failed');
+        setLoading(false);
+        return;
+      }
+    }
     try {
       const res = await fetch(`${API}/ai/query-video`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ query })
+        body: JSON.stringify({ query, ...(videoId ? { video_id: videoId } : {}) })
       });
 
       const reader = res.body.getReader();
@@ -177,6 +252,13 @@ export default function AIQuery() {
                 response
               )}
             </div>
+            {detectedAction && (
+              <div className="mt-5">
+                <Button onClick={() => navigate(detectedAction.route)} className="rounded-full">
+                  {detectedAction.label} →
+                </Button>
+              </div>
+            )}
           </div>
         </section>
       )}

@@ -1,14 +1,15 @@
 import os
 import re
-import uuid
+import shutil
 import subprocess
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
@@ -34,10 +35,19 @@ FORMAT_MIME = {
     "webm": "video/webm",
     "mkv": "video/x-matroska",
 }
+CONVERT_CODECS = {
+    "mp4": ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+    "mov": ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+    "mkv": ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"],
+    "avi": ["-c:v", "mpeg4", "-q:v", "4"],
+    "webm": ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0"],
+}
 MAX_FREE_VIDEO_BYTES = int(os.getenv("MAX_FREE_VIDEO_MB", "50")) * 1024 * 1024
 MAX_PRO_VIDEO_BYTES = int(os.getenv("MAX_PRO_VIDEO_MB", "500")) * 1024 * 1024
 
-DOWNLOAD_TOKEN_SECRET = os.getenv("DOWNLOAD_TOKEN_SECRET", os.getenv("JWT_SECRET_KEY", "change-this-secret-in-production"))
+DOWNLOAD_TOKEN_SECRET = os.getenv(
+    "DOWNLOAD_TOKEN_SECRET", os.getenv("JWT_SECRET_KEY", "change-this-secret-in-production")
+)
 DOWNLOAD_TOKEN_EXPIRE_SECONDS = int(os.getenv("DOWNLOAD_TOKEN_EXPIRE_SECONDS", "300"))
 
 _serializer = URLSafeTimedSerializer(DOWNLOAD_TOKEN_SECRET)
@@ -134,7 +144,6 @@ async def upload_video(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    # Quota pre-check
     if current_user.plan_type != "pro" and current_user.videos_used >= current_user.free_video_limit:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -180,7 +189,6 @@ async def upload_video(
 
     duration, width, height = _probe_video(saved_path)
 
-    # Increment videos_used for free users (atomic, re-checks limit)
     if current_user.plan_type != "pro":
         stmt = (
             sa_update(User)
@@ -208,8 +216,6 @@ async def upload_video(
 
     mime_type = file.content_type or "video/mp4"
     if ext == ".mp4":
-        # Keep uploads playable by the browser/players even if the client sent a
-        # generic content type (e.g. application/octet-stream).
         mime_type = "video/mp4"
 
     video = Video(
@@ -270,6 +276,7 @@ def download_video(
 @router.get("/{video_id}/stream")
 def stream_video(
     video_id: str,
+    variant: Optional[str] = Query(None, description="original | stabilized | detected"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -281,16 +288,28 @@ def stream_video(
     if not video:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
 
-    path = Path(video.file_path)
-    if not path.exists():
+    orig_path = Path(video.file_path)
+    if variant == "original":
+        source_path = orig_path
+    elif variant == "stabilized" and video.stabilized_path:
+        source_path = Path(video.stabilized_path)
+    elif variant == "detected" and video.detected_path:
+        source_path = Path(video.detected_path)
+    else:
+        # Default priority: detected/combined -> stabilized -> original
+        if video.detected_path and Path(video.detected_path).is_file():
+            source_path = Path(video.detected_path)
+        elif video.stabilized_path and Path(video.stabilized_path).is_file():
+            source_path = Path(video.stabilized_path)
+        else:
+            source_path = orig_path
+
+    if not source_path.is_file():
+        source_path = orig_path
+    if not source_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video file not found on server")
 
-    # Prefer the detected output when available so the player shows annotations,
-    # not the original upload. Keep mime type in sync with the actual extension.
-    source_path = Path(video.detected_path) if video.detected_path else path
-    if not source_path.exists():
-        source_path = path
-    mime_type = video.mime_type if source_path == path else "video/mp4"
+    mime_type = video.mime_type if source_path == orig_path else "video/mp4"
 
     return FileResponse(
         path=source_path,
@@ -335,7 +354,7 @@ def convert_video(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    fmt = payload.format.lower().strip()
+    fmt = payload.format.lower().strip(".")
     if fmt not in ALLOWED_CONVERT_FORMATS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -370,10 +389,23 @@ def convert_video(
         from database import SessionLocal
         session = SessionLocal()
         try:
-            subprocess.run(
-                ["ffmpeg", "-y", "-i", str(src), "-c", "copy", target_path],
-                check=True, capture_output=True, timeout=300,
-            )
+            if fmt in {"mp4", "mov", "mkv"}:
+                try:
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-i", str(src), "-c", "copy", target_path],
+                        check=True, capture_output=True, timeout=300,
+                    )
+                except subprocess.CalledProcessError:
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-i", str(src), *CONVERT_CODECS[fmt], target_path],
+                        check=True, capture_output=True, timeout=300,
+                    )
+            else:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(src), *CONVERT_CODECS[fmt], target_path],
+                    check=True, capture_output=True, timeout=300,
+                )
+
             v = session.query(Video).filter(
                 Video.video_id == video_id_str, Video.user_id == user_id_val
             ).first()
@@ -381,6 +413,8 @@ def convert_video(
                 v.file_path = target_path
                 v.filename = target_filename
                 v.mime_type = target_mime
+                if out_path.is_file():
+                    v.file_size = out_path.stat().st_size
                 v.status = VideoStatus.completed
                 session.commit()
         except Exception:
@@ -417,9 +451,20 @@ def delete_video(
     if not video:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
 
-    path = Path(video.file_path)
-    if path.exists():
-        path.unlink(missing_ok=True)
+    for p_str in (video.file_path, video.stabilized_path, video.detected_path):
+        if p_str:
+            Path(p_str).unlink(missing_ok=True)
+
+    _thumbnail_path(video_id).unlink(missing_ok=True)
+
+    uid = str(current_user.id)
+    for d in (
+        Path("outputs/stabilized") / uid / video_id,
+        Path("outputs/detected") / uid / video_id,
+        Path("outputs") / uid / video_id,
+        Path("outputs") / uid / f"{video_id}_before",
+    ):
+        shutil.rmtree(d, ignore_errors=True)
 
     db.delete(video)
     db.commit()

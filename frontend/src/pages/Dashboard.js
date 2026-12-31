@@ -17,7 +17,6 @@ import UpgradeProModal from '@/components/UpgradeProModal';
 
 
 const SIDEBAR_MODULES = [
-  { id: 'ai', label: 'AI', icon: Sparkle, route: '/ai-query' },
   { id: 'data', label: 'Streams', icon: ChartLine, route: '/streams' },
   { id: 'model', label: 'Model', icon: Cpu, route: null },
   { id: 'stab', label: 'Stabilize', icon: Target, route: '/stabilize' },
@@ -25,7 +24,6 @@ const SIDEBAR_MODULES = [
   { id: 'track', label: 'Tracking', icon: Crosshair, route: null },
   { id: 'telem', label: 'Telemetry', icon: Database, route: null },
   { id: 'analysis', label: 'Analysis', icon: Anchor, route: '/analysis' },
-  { id: 'export', label: 'Export', icon: Export, route: null },
 ];
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
@@ -57,8 +55,56 @@ export default function Dashboard() {
   const [videoThumbnails, setVideoThumbnails] = useState({});
   const [showSavePrompt, setShowSavePrompt] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [darkMode, setDarkMode] = useState(true);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [showSearchModal, setShowSearchModal] = useState(false);
+  const [showTrackingModal, setShowTrackingModal] = useState(false);
+  const [trackingProcessing, setTrackingProcessing] = useState(false);
+  const [trackingProgress, setTrackingProgress] = useState(0);
+  const [trackingStatus, setTrackingStatus] = useState(null);
+  const [trackingVideoKey, setTrackingVideoKey] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [shareLink, setShareLink] = useState('');
+  const [exportFormat, setExportFormat] = useState('mp4');
+  const [exportingProject, setExportingProject] = useState(false);
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      return (localStorage.getItem('ltous_theme') || 'dark') !== 'light';
+    } catch (_) {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const mode = darkMode ? 'dark' : 'light';
+    try {
+      localStorage.setItem('ltous_theme', mode);
+    } catch (_) {}
+    document.documentElement.dataset.theme = mode;
+    document.body.dataset.theme = mode;
+  }, [darkMode]);
   const [pendingVideo, setPendingVideo] = useState(null);
+  const [lastEditedAt, setLastEditedAt] = useState(null);
+  const [, setClockTick] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => setClockTick((t) => t + 1), 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  const formatLastEdited = (ts) => {
+    if (!ts) return 'Ready';
+    const ms = typeof ts === 'number' ? ts : new Date(ts).getTime();
+    if (!Number.isFinite(ms)) return 'Ready';
+    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diffSec < 60) return 'Last edited just now';
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `Last edited ${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `Last edited ${hrs} ${hrs === 1 ? 'hour' : 'hours'} ago`;
+    const days = Math.floor(hrs / 24);
+    return `Last edited ${days} ${days === 1 ? 'day' : 'days'} ago`;
+  };
 
   const mockTelemetry = useMemo(() => {
     return {
@@ -88,6 +134,7 @@ export default function Dashboard() {
     if (user) {
       loadVideos();
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   const loadVideos = async () => {
@@ -135,6 +182,7 @@ export default function Dashboard() {
       setTotalFrames(600);
       setFrameRange([0, 600]);
       setCurrentFrame(120);
+      setLastEditedAt(video.updated_at || video.upload_time || Date.now());
       setPendingVideo(null);
     } catch (_) {
       toast.error('Failed to load video');
@@ -192,6 +240,7 @@ export default function Dashboard() {
       setTotalFrames(600);
       setFrameRange([0, 600]);
       setCurrentFrame(0);
+      setLastEditedAt(uploaded?.updated_at || uploaded?.upload_time || Date.now());
       toast.success('Video uploaded. Click "Run Pipeline" to stabilize + detect.');
       loadVideos();
     } catch (err) {
@@ -212,10 +261,45 @@ export default function Dashboard() {
       toast.error('Upload a video first to see telemetry');
       return;
     }
+    try {
+      const { data } = await axios.get(`${API}/analysis/${videoId}`, { withCredentials: true });
+      const beforeFrames = data?.before?.frames || [];
+      const afterFrames = data?.after?.frames || [];
+      const comp = data?.comparison || {};
+      const afterSummary = data?.after?.summary || {};
 
-    setTelemetryData(mockTelemetry);
-    setChartData(mockCharts);
-    setShowTelemetry(true);
+      const len = Math.max(beforeFrames.length, afterFrames.length);
+      const jitter_data = Array.from({ length: len }, (_, i) => {
+        const b = beforeFrames[i] || {};
+        const a = afterFrames[i] || {};
+        return {
+          frame: b.frame_number ?? a.frame_number ?? i + 1,
+          before: Number((b.jitter_before ?? 0).toFixed(2)),
+          after: Number((a.jitter_after ?? b.jitter_before ?? 0).toFixed(2)),
+        };
+      });
+
+      const totalDet = afterFrames.reduce((sum, f) => sum + (f.detection_count || 0), 0);
+      const uniqueIds = Number(comp.unique_tracks ?? afterSummary.unique_tracks ?? 0);
+      const totalFramesReal = afterSummary.total_frames || beforeFrames.length || 0;
+      const avgPerFrame = totalFramesReal > 0 ? Number((totalDet / totalFramesReal).toFixed(2)) : 0;
+      const detection_data = [
+        { class: 'Total Detections', count: totalDet },
+        { class: 'Unique IDs', count: uniqueIds },
+        { class: 'Avg / Frame', count: avgPerFrame },
+      ];
+      const detectedFrames = comp.frames_with_detections_after ?? afterSummary.frames_with_detections ?? 0;
+      const missedPct = totalFramesReal > 0
+        ? Number((((totalFramesReal - detectedFrames) / totalFramesReal) * 100).toFixed(1))
+        : 0;
+
+      setTelemetryData({ frame_drop_rate: missedPct });
+      setChartData({ jitter_data, detection_data });
+      setShowTelemetry(true);
+    } catch (err) {
+      const msg = err?.response?.data?.detail || 'Failed to load real telemetry';
+      toast.error(typeof msg === 'string' ? msg : 'Failed to load real telemetry');
+    }
   };
 
   const pollPipelineStatus = async (id) => {
@@ -228,6 +312,130 @@ export default function Dashboard() {
     throw new Error('Pipeline timed out');
   };
 
+  const buildShareUrl = () => {
+    const base = window.location.origin;
+    return videoId ? `${base}/analysis?video=${videoId}` : `${base}/dashboard`;
+  };
+
+  const handleOpenShare = async () => {
+    const url = buildShareUrl();
+    setShareLink(url);
+    setShowShareModal(true);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        toast.success('Share link copied to clipboard');
+      }
+    } catch (_) {
+      // Modal still shows the link for manual copy
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    const url = shareLink || buildShareUrl();
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = url;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        el.remove();
+      }
+      toast.success('Link copied');
+    } catch (_) {
+      toast.error('Copy failed — select and copy manually');
+    }
+  };
+
+  const handleExportProject = async () => {
+    if (!videoId) {
+      toast.error('Load or upload a video first to export');
+      return;
+    }
+    setExportingProject(true);
+    try {
+      const url = `${API}/stabilize/${videoId}/export?format=${encodeURIComponent(exportFormat)}`;
+      const res = await axios.post(url, {}, { withCredentials: true, responseType: 'blob' });
+      const blob = new Blob([res.data], { type: res.headers?.['content-type'] || 'application/octet-stream' });
+      const blobUrl = URL.createObjectURL(blob);
+      const baseName = (typeof videoFile === 'string' ? videoFile : videoFile?.name || `ltous_${videoId}`).replace(/\.[^/.]+$/, '');
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `${baseName}_export.${exportFormat}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+      toast.success(`Exported as .${exportFormat}`);
+      setShowExportModal(false);
+    } catch (err) {
+      const msg = err?.response?.data?.detail || 'Export failed';
+      toast.error(typeof msg === 'string' ? msg : 'Export failed');
+    } finally {
+      setExportingProject(false);
+    }
+  };
+
+  const runTrackingOnly = async () => {
+    if (!videoId) {
+      toast.error('Upload or select a video first for tracking');
+      return;
+    }
+    setTrackingProcessing(true);
+    setTrackingProgress(5);
+    setTrackingStatus({ status: 'processing', stage: 'botsort_tracking' });
+    try {
+      await axios.post(`${API}/detect/${videoId}`, null, {
+        withCredentials: true,
+        params: {
+          confidence: confidenceThreshold[0],
+          iou: iouThreshold[0],
+          tracker: 'botsort',
+        },
+      });
+      toast.success('BoT-SORT tracking started…');
+
+      let completed = false;
+      for (let i = 0; i < 300; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const { data } = await axios.get(`${API}/detect/${videoId}/status`, { withCredentials: true });
+        setTrackingStatus(data);
+        if (data.status === 'completed') {
+          completed = true;
+          setTrackingProgress(100);
+          break;
+        }
+        if (data.status === 'failed') {
+          throw new Error(data.error || 'Tracking failed');
+        }
+        setTrackingProgress((prev) => Math.min(95, prev + 4));
+      }
+      if (!completed) throw new Error('Tracking timed out');
+
+      const res = await axios.get(`${API}/videos/${videoId}/stream`, {
+        withCredentials: true,
+        params: { variant: 'detected', t: Date.now() },
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(res.data);
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+      setVideoPreviewUrl(url);
+      setTrackingVideoKey(Date.now());
+      setLastEditedAt(Date.now());
+      toast.success('Tracking complete — BoT-SORT output loaded');
+      loadVideos();
+    } catch (err) {
+      const msg = err?.response?.data?.detail || err?.message || 'Tracking failed';
+      toast.error(typeof msg === 'string' ? msg : 'Tracking failed');
+      setTrackingProgress(0);
+    } finally {
+      setTrackingProcessing(false);
+    }
+  };
+
   const handleRunPipeline = async () => {
     if (!videoId) {
       toast.error('Upload a video first');
@@ -235,20 +443,26 @@ export default function Dashboard() {
     }
     setProcessing(true);
     try {
-      await axios.post(`${API}/stabilize/${videoId}`, null, {
+      const formData = new FormData();
+      formData.append('video_id', String(videoId));
+      formData.append('algorithm', 'blue_guard_tracking');
+      formData.append('strength', String(disStrength?.[0] ?? 0.8));
+      formData.append('confidence_threshold', String(confidenceThreshold?.[0] ?? 0.25));
+      formData.append('iou_threshold', String(iouThreshold?.[0] ?? 0.5));
+
+      await axios.post(`${API}/pipeline/process`, formData, {
         withCredentials: true,
-        params: { confidence: confidenceThreshold[0], iou: iouThreshold[0] },
       });
-      toast.success('Pipeline started: stabilizing then detecting…');
-      await pollPipelineStatus(videoId);
+      toast.success('Pipeline complete: stabilized + detected output ready');
       // Reload the processed (stabilized+detected) video into the player
-      const res = await axios.get(`${API}/videos/${videoId}/stream`, {
+      const res = await axios.get(`${API}/videos/${videoId}/stream?t=${Date.now()}`, {
         withCredentials: true,
         responseType: 'blob',
       });
       const url = URL.createObjectURL(res.data);
       if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
       setVideoPreviewUrl(url);
+      setLastEditedAt(Date.now());
       toast.success('Pipeline complete — stabilized & detected video ready');
       loadVideos();
     } catch (err) {
@@ -261,6 +475,14 @@ export default function Dashboard() {
 
   const handleModuleClick = (mod) => {
     setActiveModule(mod.id);
+    if (mod.id === 'track') {
+      if (!videoId) {
+        toast.error('Upload or select a video first for tracking');
+        return;
+      }
+      setShowTrackingModal(true);
+      return;
+    }
     if (mod.id === 'telem') {
       loadTelemetryData();
       return;
@@ -271,10 +493,25 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="min-h-screen dark-workspace flex" style={{ backgroundColor: darkMode ? '#0E0E0E' : '#FFFFFF', fontFamily: 'Inter, sans-serif', color: darkMode ? '#FFFFFF' : '#000000' }}>
+    <div data-testid="dashboard-page" className="min-h-screen dark-workspace flex" style={{ backgroundColor: darkMode ? '#0E0E0E' : '#FFFFFF', fontFamily: 'Inter, sans-serif', color: darkMode ? '#FFFFFF' : '#000000' }}>
       {/* Sidebar */}
       <aside className="w-24 border-r border-white/5 flex flex-col items-center py-5 gap-1 sticky top-0 h-screen" style={{ backgroundColor: '#0A0A0A' }}>
-        <div className="w-9 h-9 rounded-lg fluid-gradient-static mb-4" data-testid="sidebar-logo" />
+        <button
+          type="button"
+          data-testid="sidebar-logo"
+          onClick={() => navigate('/')}
+          className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center border border-white/15 bg-black mb-4 shrink-0"
+          title="LTOUS"
+        >
+          <img
+            src="/LTOUS_logo.png"
+            alt="LTOUS Logo"
+            className="w-full h-full object-cover"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+          />
+        </button>
         {SIDEBAR_MODULES.map((mod) => {
           const Icon = mod.icon;
           return (
@@ -294,9 +531,14 @@ export default function Dashboard() {
           );
         })}
         <button
+          type="button"
           data-testid="sidebar-search"
+          onClick={() => {
+            setSearchQuery('');
+            setShowSearchModal(true);
+          }}
           className="mt-auto p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors"
-          title="Search"
+          title="Search Videos"
         >
           <MagnifyingGlass size={20} weight="bold" />
         </button>
@@ -342,7 +584,7 @@ export default function Dashboard() {
                 Free Trial: {user?.videos_used ?? 0}/{user?.free_video_limit ?? 5} videos used
               </button>
             )}
-            <span className="text-xs text-white/40 hidden sm:inline">Last edited 3 minutes ago</span>
+            <span className="text-xs text-white/40 hidden sm:inline" data-testid="last-edited-label">{formatLastEdited(lastEditedAt)}</span>
             <button data-testid="header-chat-btn" className="p-2 text-white/60 hover:text-white transition-colors">
               <ChatCircle size={18} weight="regular" />
             </button>
@@ -359,12 +601,19 @@ export default function Dashboard() {
                 </div>
               )}
             </button>
-            <Button data-testid="header-share-btn" variant="ghost" className="text-white/80 hover:text-white hover:bg-white/10 rounded-lg gap-1.5">
+            <Button data-testid="header-share-btn" onClick={handleOpenShare} variant="ghost" className="text-white/80 hover:text-white hover:bg-white/10 rounded-lg gap-1.5">
               <Share size={16} weight="bold" />
               Share
             </Button>
             <Button
               data-testid="export-data-button"
+              onClick={() => {
+                if (!videoId) {
+                  toast.error('Load or upload a video first to export');
+                  return;
+                }
+                setShowExportModal(true);
+              }}
               className="rounded-lg text-white font-semibold pill-lift"
               style={{
                 background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)',
@@ -422,6 +671,7 @@ export default function Dashboard() {
               ) : (
                 <div className="relative w-full h-full">
                   <video
+                    key={`${videoId}-${lastEditedAt || 0}`}
                     ref={(el) => setVideoRef(el)}
                     src={videoPreviewUrl}
                     className="w-full h-full object-cover"
@@ -607,13 +857,9 @@ export default function Dashboard() {
               <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// MODULE</div>
               <h3 className="text-white font-bold text-base mb-4">Stabilization Algorithm</h3>
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <label className="text-white/70 text-sm">Kalman Filter</label>
-                  <Switch data-testid="toggle-kalman-filter" checked={kalmanEnabled} onCheckedChange={setKalmanEnabled} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <label className="text-white/70 text-sm">Optical Flow</label>
-                  <Switch data-testid="toggle-optical-flow" checked={opticalFlowEnabled} onCheckedChange={setOpticalFlowEnabled} />
+                <div className="rounded-xl border border-[#FF2E63]/50 bg-[#FF2E63]/10 p-3" data-testid="algo-blue-guard">
+                  <div className="text-sm font-semibold text-[#FF6A2C]">Blue Guard Tracking</div>
+                  <div className="text-xs text-white/60 mt-0.5">User method: HSV blue tracking + clean border</div>
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-2">
@@ -665,6 +911,36 @@ export default function Dashboard() {
                 <div className="p-3 rounded-lg bg-white/5">
                   <div className="text-white/40 text-xs font-mono tracking-widest">CLASS</div>
                   <div className="text-white text-sm font-mono mt-1">Person</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="h-px bg-white/5" />
+
+            <div data-testid="tracking-controls">
+              <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// MODULE</div>
+              <h3 className="text-white font-bold text-base mb-4">Tracking (BoT-SORT)</h3>
+              <div className="space-y-3">
+                <div className="rounded-xl border border-[#FF2E63]/50 bg-[#FF2E63]/10 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-[#FF6A2C]">BoT-SORT</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-white/80">ID Lock</span>
+                  </div>
+                  <div className="text-xs text-white/60 mt-1">Canonical ID recovery for CanSat jitter</div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="p-3 rounded-lg bg-white/5">
+                    <div className="text-white/40 text-[10px] font-mono tracking-widest">LOW THRESH</div>
+                    <div className="text-white text-xs font-mono mt-1">0.10</div>
+                  </div>
+                  <div className="p-3 rounded-lg bg-white/5">
+                    <div className="text-white/40 text-[10px] font-mono tracking-widest">NEW TRACK</div>
+                    <div className="text-white text-xs font-mono mt-1">0.75</div>
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-white/5 flex items-center justify-between">
+                  <span className="text-white/40 text-[10px] font-mono tracking-widest">RE-ID</span>
+                  <span className="text-white/80 text-xs font-mono">Disabled</span>
                 </div>
               </div>
             </div>
@@ -785,6 +1061,287 @@ export default function Dashboard() {
                 className="flex-1 py-3 rounded-xl bg-[#FF2E63] text-white hover:bg-[#FF2E63]/90 transition-colors font-semibold text-sm"
               >
                 Save & Switch
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showShareModal} onOpenChange={setShowShareModal}>
+        <DialogContent
+          className="max-w-md border-none p-0 bg-transparent shadow-none"
+          data-testid="share-link-modal"
+        >
+          <div className="rounded-3xl border border-white/10 p-8" style={{ background: 'rgba(14,14,14,0.94)', backdropFilter: 'blur(24px)', boxShadow: '0 0 60px rgba(255,46,99,0.25)' }}>
+            <DialogHeader className="text-left">
+              <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// SHARE</div>
+              <DialogTitle className="text-white text-2xl font-black tracking-tight">
+                Shareable link
+              </DialogTitle>
+              <DialogDescription className="text-white/60 mt-1">
+                {videoId
+                  ? 'Direct link to this mission video analysis page.'
+                  : 'No video selected — sharing workspace link.'}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="mt-5 flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={shareLink}
+                onFocus={(e) => e.target.select()}
+                className="flex-1 rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-xs font-mono text-white outline-none focus:border-[#FF2E63]"
+              />
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                className="px-4 py-2.5 rounded-xl text-white text-xs font-bold transition-all shrink-0"
+                style={{ background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)' }}
+              >
+                Copy
+              </button>
+            </div>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => window.open(shareLink, '_blank', 'noopener,noreferrer')}
+                className="flex-1 py-2.5 rounded-xl bg-white/5 text-white/80 hover:bg-white/10 hover:text-white transition-colors font-semibold text-sm"
+              >
+                Open Link
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-[#FF2E63] text-white hover:bg-[#FF2E63]/90 transition-colors font-semibold text-sm"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showExportModal} onOpenChange={setShowExportModal}>
+        <DialogContent
+          className="max-w-md border-none p-0 bg-transparent shadow-none"
+          data-testid="export-project-modal"
+        >
+          <div className="rounded-3xl border border-white/10 p-8" style={{ background: 'rgba(14,14,14,0.94)', backdropFilter: 'blur(24px)', boxShadow: '0 0 60px rgba(255,46,99,0.25)' }}>
+            <DialogHeader className="text-left">
+              <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// EXPORT PROJECT</div>
+              <DialogTitle className="text-white text-2xl font-black tracking-tight">
+                Choose export format
+              </DialogTitle>
+              <DialogDescription className="text-white/60 mt-1">
+                Export current video: <span className="font-mono text-white">{typeof videoFile === 'string' ? videoFile : videoFile?.name || videoId}</span>
+              </DialogDescription>
+            </DialogHeader>
+            <div className="mt-6 grid grid-cols-5 gap-2">
+              {['mp4', 'mov', 'avi', 'webm', 'mkv'].map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => setExportFormat(fmt)}
+                  className={`py-2.5 rounded-xl font-bold text-xs uppercase transition-all ${
+                    exportFormat === fmt ? 'bg-[#FF2E63] text-white' : 'bg-white/5 text-white/60 hover:bg-white/10'
+                  }`}
+                >
+                  {fmt}
+                </button>
+              ))}
+            </div>
+            <div className="mt-6 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowExportModal(false)}
+                className="flex-1 py-3 rounded-xl bg-white/5 text-white/70 hover:bg-white/10 hover:text-white transition-colors font-semibold text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleExportProject}
+                disabled={exportingProject}
+                className="flex-1 py-3 rounded-xl text-white font-bold text-sm transition-all disabled:opacity-50"
+                style={{ background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)' }}
+              >
+                {exportingProject ? 'Exporting…' : `Export .${exportFormat}`}
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showSearchModal} onOpenChange={setShowSearchModal}>
+        <DialogContent
+          className="max-w-lg border-none p-0 bg-transparent shadow-none"
+          data-testid="search-videos-modal"
+        >
+          <div className="rounded-3xl border border-white/10 p-8" style={{ background: 'rgba(14,14,14,0.94)', backdropFilter: 'blur(24px)', boxShadow: '0 0 60px rgba(255,46,99,0.25)' }}>
+            <DialogHeader className="text-left">
+              <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// SEARCH</div>
+              <DialogTitle className="text-white text-2xl font-black tracking-tight">
+                Search videos
+              </DialogTitle>
+              <DialogDescription className="text-white/60 mt-1">
+                Find any uploaded mission video by name or status.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="mt-5">
+              <input
+                type="text"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Type video name (e.g. input2, cansat)…"
+                className="w-full rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-sm text-white placeholder-white/40 outline-none focus:border-[#FF2E63]"
+              />
+            </div>
+            <div className="mt-4 max-h-64 overflow-y-auto space-y-2">
+              {videos
+                .filter((v) => {
+                  const q = searchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (v.filename || '').toLowerCase().includes(q) ||
+                    (v.status || '').toLowerCase().includes(q) ||
+                    (v.video_id || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((v) => (
+                  <button
+                    key={v.video_id}
+                    type="button"
+                    onClick={() => {
+                      handleLibraryVideoClick(v);
+                      setShowSearchModal(false);
+                    }}
+                    className="w-full text-left p-3 rounded-xl border border-white/10 bg-white/[0.03] hover:border-[#FF2E63]/60 hover:bg-white/[0.06] transition-colors flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-white truncate">{v.filename}</div>
+                      <div className="text-[11px] font-mono text-white/40 mt-0.5">
+                        {v.status?.toUpperCase() || 'UPLOADED'}
+                      </div>
+                    </div>
+                    <span className="text-xs font-mono text-[#FF6A2C] shrink-0">Open →</span>
+                  </button>
+                ))}
+              {videos.filter((v) => {
+                const q = searchQuery.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  (v.filename || '').toLowerCase().includes(q) ||
+                  (v.status || '').toLowerCase().includes(q) ||
+                  (v.video_id || '').toLowerCase().includes(q)
+                );
+              }).length === 0 && (
+                <div className="text-center py-8 text-sm text-white/40">
+                  No matching videos found.
+                </div>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showTrackingModal} onOpenChange={setShowTrackingModal}>
+        <DialogContent
+          className="max-w-lg border-none p-0 bg-transparent shadow-none"
+          data-testid="tracking-only-modal"
+        >
+          <div className="rounded-3xl border border-white/10 p-8" style={{ background: 'rgba(14,14,14,0.95)', backdropFilter: 'blur(24px)', boxShadow: '0 0 60px rgba(255,46,99,0.25)' }}>
+            <DialogHeader className="text-left">
+              <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// TRACKING ONLY</div>
+              <DialogTitle className="text-white text-2xl font-black tracking-tight">
+                BoT-SORT Object Tracking
+              </DialogTitle>
+              <DialogDescription className="text-white/60 mt-1">
+                Runs tracking without stabilization on <span className="font-mono text-white">{typeof videoFile === 'string' ? videoFile : videoFile?.name || videoId}</span>.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="mt-5 space-y-4">
+              <div className="rounded-xl bg-white/5 border border-white/10 p-3 flex items-center justify-between">
+                <div>
+                  <div className="text-[10px] font-mono text-white/40">TRACKER</div>
+                  <div className="text-xs font-mono text-[#FF6A2C] mt-0.5">BoT-SORT</div>
+                </div>
+                <span className="text-[11px] font-mono text-white/60">ID Lock</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[10px] font-mono text-white/40 tracking-widest">CONF</span>
+                    <span className="text-xs font-mono text-[#FF2E63]">{confidenceThreshold[0].toFixed(2)}</span>
+                  </div>
+                  <Slider
+                    data-testid="tracking-modal-conf-slider"
+                    value={confidenceThreshold}
+                    onValueChange={setConfidenceThreshold}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                  />
+                </div>
+                <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[10px] font-mono text-white/40 tracking-widest">IOU</span>
+                    <span className="text-xs font-mono text-[#FF6A2C]">{iouThreshold[0].toFixed(2)}</span>
+                  </div>
+                  <Slider
+                    data-testid="tracking-modal-iou-slider"
+                    value={iouThreshold}
+                    onValueChange={setIouThreshold}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                  />
+                </div>
+              </div>
+
+              {trackingProcessing && (
+                <div className="p-4 rounded-xl bg-white/5 border border-[#FF2E63]/40">
+                  <div className="flex items-center justify-between text-xs font-mono text-white mb-2">
+                    <span>{trackingStatus?.stage || 'TRACKING'}</span>
+                    <span>{Math.round(trackingProgress)}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full transition-all"
+                      style={{
+                        width: `${trackingProgress}%`,
+                        background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {trackingVideoKey > 0 && !trackingProcessing && (
+                <div className="text-xs font-mono text-emerald-400">
+                  Latest tracked output synced to workspace player.
+                </div>
+              )}
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowTrackingModal(false)}
+                className="flex-1 py-3 rounded-xl bg-white/5 text-white/70 hover:bg-white/10 hover:text-white transition-colors font-semibold text-sm"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={runTrackingOnly}
+                disabled={trackingProcessing || !videoId}
+                className="flex-1 py-3 rounded-xl text-white font-bold text-sm transition-all disabled:opacity-50"
+                style={{ background: 'linear-gradient(135deg, #FF1A8C 0%, #FF4500 100%)' }}
+              >
+                {trackingProcessing ? `Tracking ${Math.round(trackingProgress)}%…` : 'Run Tracking Only'}
               </button>
             </div>
           </div>

@@ -101,3 +101,55 @@ code {
   transform: translateY(-2px);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.15);
 }
+
+/* LTOUS_SCOPED_WORKSPACE_THEME */
+body[data-theme="light"] [data-testid="dashboard-page"],
+body[data-theme="light"] [data-testid="stabilize-page"],
+body[data-theme="light"] [data-testid="detection-page"] {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+}
+
+body[data-theme="light"] [data-testid="dashboard-page"] aside,
+body[data-theme="light"] [data-testid="dashboard-page"] header,
+body[data-theme="light"] [data-testid="dashboard-page"] main,
+body[data-theme="light"] [data-testid="stabilize-page"] aside,
+body[data-theme="light"] [data-testid="stabilize-page"] header,
+body[data-theme="light"] [data-testid="stabilize-page"] main,
+body[data-theme="light"] [data-testid="detection-page"] aside,
+body[data-theme="light"] [data-testid="detection-page"] header,
+body[data-theme="light"] [data-testid="detection-page"] main {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+  border-color: rgba(0, 0, 0, 0.12) !important;
+}
+
+body[data-theme="light"] [data-testid="dashboard-page"] .bg-black,
+body[data-theme="light"] [data-testid="dashboard-page"] .bg-black\/30,
+body[data-theme="light"] [data-testid="stabilize-page"] .bg-black,
+body[data-theme="light"] [data-testid="detection-page"] .bg-black {
+  background-color: #F6F6F7 !important;
+  color: #000000 !important;
+}
+
+body[data-theme="light"] [data-testid="dashboard-page"] .text-white,
+body[data-theme="light"] [data-testid="dashboard-page"] [class*="text-white/"],
+body[data-theme="light"] [data-testid="stabilize-page"] .text-white,
+body[data-theme="light"] [data-testid="stabilize-page"] [class*="text-white/"],
+body[data-theme="light"] [data-testid="detection-page"] .text-white,
+body[data-theme="light"] [data-testid="detection-page"] [class*="text-white/"] {
+  color: #000000 !important;
+}
+
+body[data-theme="light"] [data-testid="dashboard-page"] [class*="border-white/"],
+body[data-theme="light"] [data-testid="stabilize-page"] [class*="border-white/"],
+body[data-theme="light"] [data-testid="detection-page"] [class*="border-white/"] {
+  border-color: rgba(0, 0, 0, 0.12) !important;
+}
+
+body[data-theme="light"] [data-testid="dashboard-page"] .bg-white\/5,
+body[data-theme="light"] [data-testid="dashboard-page"] .bg-white\/10,
+body[data-theme="light"] [data-testid="stabilize-page"] .bg-white\/5,
+body[data-theme="light"] [data-testid="detection-page"] .bg-white\/5 {
+  background-color: rgba(0, 0, 0, 0.05) !important;
+}

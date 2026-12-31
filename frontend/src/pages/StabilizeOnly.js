@@ -6,7 +6,7 @@ import { Slider } from '@/components/ui/slider';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import {
   ArrowLeft, Play, FastForward, Rewind, Pause, Target, FlagBanner, ArrowsClockwise,
-  Download, FileVideo, CheckCircle, Upload
+  Download, FileVideo, CheckCircle, Upload, Gear
 } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
@@ -15,9 +15,7 @@ import UpgradeProModal from '@/components/UpgradeProModal';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
 const ALGORITHMS = [
   { id: 'blue_guard', label: 'Blue Guard Tracking', desc: 'User method: HSV blue tracking + clean border' },
-  { id: 'kalman', label: 'Kalman Filter', desc: 'Predictive motion smoothing' },
-  { id: 'optical_flow', label: 'Optical Flow', desc: 'Pixel-level frame alignment' },
-  { id: 'dis', label: 'Digital Image Stab.', desc: 'Real-time DIS pipeline' },
+  { id: 'rootsift_mosaic', label: 'RootSIFT + ECC Mosaic', desc: 'YOLO person mask + RootSIFT/ECC + mosaic border' },
 ];
 
 const EXPORT_FORMATS = ['mp4', 'mov', 'avi', 'webm', 'mkv'];
@@ -26,7 +24,7 @@ export default function StabilizeOnly() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const videoId = params.get('video');
-  const { user, runPipelineWithQuota } = useAuth();
+  const { user } = useAuth();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   const [algorithm, setAlgorithm] = useState('blue_guard');
@@ -45,6 +43,24 @@ export default function StabilizeOnly() {
   const [videoKey, setVideoKey] = useState(0);
   const [videos, setVideos] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      return localStorage.getItem('ltous_theme') || 'dark';
+    } catch (_) {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ltous_theme', themeMode);
+    } catch (_) {}
+    document.documentElement.dataset.theme = themeMode;
+    document.body.dataset.theme = themeMode;
+  }, [themeMode]);
+
+  const isLight = themeMode === 'light';
 
   useEffect(() => {
     if (!playing) return;
@@ -59,12 +75,15 @@ export default function StabilizeOnly() {
 
   useEffect(() => {
     if (!processing) return;
+    // Fake animation while the backend reports the real stage. The polling effect
+    // drives `progress` from the actual stage; this only keeps the bar moving
+    // between poll ticks so it never looks frozen.
     const id = setInterval(() => {
       setProgress((p) => {
-        if (p >= 100) { setProcessing(false); return 100; }
-        return p + 4;
+        if (p >= 99) return 99;
+        return Math.min(99, p + 2);
       });
-    }, 180);
+    }, 400);
     return () => clearInterval(id);
   }, [processing]);
 
@@ -93,12 +112,14 @@ export default function StabilizeOnly() {
   useEffect(() => {
     if (!videoId || !user) return;
     loadVideoInfo();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoId, user]);
 
   useEffect(() => {
     if (user) {
       loadVideos();
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   const handleVideoUpload = async (e) => {
@@ -122,9 +143,12 @@ export default function StabilizeOnly() {
     }
   };
 
-  // Poll stabilization status (stops once completed/failed)
+  // Poll stabilization status (stops once completed/failed).
+  // Runs whenever a job is in flight; keyed on `processing` + videoId so polling
+  // starts immediately after the POST is fired (not one render late).
   useEffect(() => {
-    if (!videoId || processing || stabilizeStatus?.status === 'completed' || stabilizeStatus?.status === 'failed') return;
+    if (!videoId || !processing) return;
+    if (stabilizeStatus?.status === 'completed' || stabilizeStatus?.status === 'failed') return;
     const interval = setInterval(async () => {
       try {
         const { data } = await axios.get(`${API}/stabilize/${videoId}/status`, { withCredentials: true });
@@ -137,45 +161,37 @@ export default function StabilizeOnly() {
           });
           setVideoKey((k) => k + 1); // remount video element to load stabilized file
           loadVideoInfo(); // refresh video info so stream serves stabilized file
+          setProcessing(false);
+          setProgress(100);
           toast.success('Stabilization complete!');
         } else if (data.status === 'failed') {
           toast.error('Stabilization failed');
           setProcessing(false);
           setProgress(0);
+        } else if (data.status === 'processing') {
+          // Keep polling until the backend reports a terminal state
+          setProgress((p) => Math.min(99, p + 4));
         }
       } catch (_) {
         // Ignore polling errors
       }
     }, 2000);
     return () => clearInterval(interval);
-  }, [videoId, processing, stabilizeStatus?.status]);
+  }, [videoId, processing, stabilizeStatus?.status, loadVideoInfo]);
 
   const runStabilization = async () => {
     if (!videoId) {
       toast.error('Select a video from Stream Manager first');
       return;
     }
-    try {
-      // Check quota via pipeline endpoint (for free user limits)
-      const quota = await runPipelineWithQuota({
-        file: null,
-        video_id: videoId,
-        algorithm: algorithm,
-        strength: strength[0],
-      });
-      if (!quota.allowed) {
-        setShowUpgradeModal(true);
-        toast.error(quota.message || 'Free trial limit reached (5/5). Upgrade to Pro!');
-        return;
-      }
-    } catch (_) {
-      // Quota check failed, proceed anyway
-    }
-
-    setProcessing(true);
+    setProcessing(false);
     setProgress(0);
+    setStabilizeStatus(null);
+    setStabilizedVideo(null);
     try {
-      await axios.post(`${API}/stabilize/${videoId}`, {}, { withCredentials: true });
+      await axios.post(`${API}/stabilize/${videoId}`, { algorithm }, { params: { algorithm }, withCredentials: true });
+      // Start polling only after the backend accepted the job.
+      setProcessing(true);
     } catch (err) {
       toast.error('Stabilization job failed to start');
       setProcessing(false);
@@ -225,14 +241,14 @@ export default function StabilizeOnly() {
   }
 
   return (
-    <div className="min-h-screen dark-workspace flex flex-col" style={{ backgroundColor: '#0E0E0E', fontFamily: 'Inter, sans-serif' }}>
+    <div data-testid="stabilize-page" className={`min-h-screen flex flex-col ${isLight ? 'bg-white text-black' : 'dark-workspace text-white'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0E0E0E', color: isLight ? '#000000' : '#FFFFFF', fontFamily: 'Inter, sans-serif' }}>
       {/* Header */}
-      <header className="border-b border-white/5 px-6 py-3 flex items-center justify-between" style={{ backgroundColor: '#0A0A0A' }}>
+      <header className={`border-b px-6 py-3 flex items-center justify-between ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
         <div className="flex items-center gap-4">
           <button
             data-testid="back-button"
             onClick={goBackToStreams}
-            className="text-white/60 hover:text-white transition-colors flex items-center gap-2"
+            className={`transition-colors flex items-center gap-2 ${isLight ? 'text-black/70 hover:text-black' : 'text-white/60 hover:text-white'}`}
           >
             <ArrowLeft size={18} weight="bold" />
             <span className="text-sm">Streams</span>
@@ -240,11 +256,11 @@ export default function StabilizeOnly() {
           <div className="text-white/30">›</div>
           <div>
             <div className="text-xs font-mono tracking-widest text-[#FF2E63]">// MODE</div>
-            <div className="text-white font-bold">Video Stabilization Only</div>
+            <div className="font-bold ">Video Stabilization Only</div>
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-white/40 font-mono">
+          <span className={`text-xs font-mono ${isLight ? 'text-black/60' : 'text-white/40'}`}>
             {videoId ? `video_id: ${videoId.slice(0, 8)}…` : 'No video selected'}
           </span>
           {stabilizedVideo && (
@@ -261,6 +277,54 @@ export default function StabilizeOnly() {
               Save to Library
             </Button>
           )}
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="header-settings-btn"
+              onClick={() => setShowSettings((s) => !s)}
+              className={`p-2 rounded-lg border transition-colors ${
+                isLight
+                  ? 'border-black/15 text-black/80 hover:bg-black/5'
+                  : 'border-white/10 text-white/70 hover:text-white hover:bg-white/10'
+              }`}
+              title="Appearance Settings"
+            >
+              <Gear size={18} weight="bold" />
+            </button>
+            {showSettings && (
+              <div
+                className={`absolute right-0 top-11 w-52 rounded-xl border shadow-2xl z-50 py-2 ${
+                  isLight
+                    ? 'bg-white border-black/15 text-black'
+                    : 'bg-[#171717] border-white/15 text-white'
+                }`}
+              >
+                <div className={`px-4 py-1.5 text-[10px] font-mono uppercase tracking-widest ${isLight ? 'text-black/50' : 'text-white/40'}`}>
+                  Theme Mode
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setThemeMode('light'); setShowSettings(false); }}
+                  className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between ${
+                    isLight ? 'bg-black/5 font-semibold text-black' : 'text-white/80 hover:bg-white/10'
+                  }`}
+                >
+                  <span>Light Mode</span>
+                  {isLight && <span>✓</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setThemeMode('dark'); setShowSettings(false); }}
+                  className={`w-full text-left px-4 py-2 text-sm flex items-center justify-between ${
+                    !isLight ? 'bg-white/10 font-semibold text-white' : 'text-black/80 hover:bg-black/5'
+                  }`}
+                >
+                  <span>Dark Mode</span>
+                  {!isLight && <span>✓</span>}
+                </button>
+              </div>
+            )}
+          </div>
           <Button
             data-testid="run-stabilize-button"
             onClick={runStabilization}
@@ -290,7 +354,7 @@ export default function StabilizeOnly() {
             {videoInfo ? (
               <video
                 key={videoKey}
-                src={`${API}/videos/${videoId}/stream`}
+                src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`}
                 className="w-full h-full object-cover"
                 controls
               />
@@ -305,9 +369,9 @@ export default function StabilizeOnly() {
                 <div className="w-48 h-48 rounded-2xl border-2 border-dashed border-white/15 hover:border-[#FF2E63] flex flex-col items-center justify-center gap-3 transition-colors">
                   <Upload size={32} weight="bold" className="text-white" />
                   {uploading ? (
-                    <div className="text-white font-bold animate-pulse">Uploading…</div>
+                    <div className="font-bold  animate-pulse">Uploading…</div>
                   ) : (
-                    <div className="text-white font-bold">Click to upload</div>
+                    <div className="font-bold ">Click to upload</div>
                   )}
                   <div className="text-white/40 text-sm">or, drag and drop a file here</div>
                 </div>
@@ -350,7 +414,7 @@ export default function StabilizeOnly() {
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// EXPORT</div>
-                  <h3 className="text-white font-bold text-lg">Stabilized Video Ready</h3>
+                  <h3 className="font-bold  text-lg">Stabilized Video Ready</h3>
                   <p className="text-white/60 text-sm mt-1">{stabilizedVideo.filename}</p>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-white/60">
@@ -366,7 +430,7 @@ export default function StabilizeOnly() {
                 <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
                   <video
                     key={videoKey}
-                    src={`${API}/videos/${videoId}/stream`}
+                    src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`}
                     className="w-full h-full object-cover"
                     controls
                   />
@@ -404,10 +468,10 @@ export default function StabilizeOnly() {
         </main>
 
         {/* Controls Panel */}
-        <aside className="w-80 border-l border-white/5 p-6 space-y-6 overflow-y-auto" style={{ backgroundColor: '#0A0A0A' }}>
+        <aside className={`w-80 border-l p-6 space-y-6 overflow-y-auto ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
           <div>
             <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// ALGORITHM</div>
-            <h3 className="text-white font-bold text-base mb-4">Choose Stabilizer</h3>
+            <h3 className="font-bold  text-base mb-4">Choose Stabilizer</h3>
             <div className="space-y-2">
               {ALGORITHMS.map(a => (
                 <button
@@ -420,20 +484,20 @@ export default function StabilizeOnly() {
                       : 'border-white/10 bg-white/[0.02] hover:border-white/20'
                   }`}
                 >
-                  <div className={`font-semibold text-sm ${algorithm === a.id ? 'text-[#FF6A2C]' : 'text-white'}`}>{a.label}</div>
+                  <div className={`font-semibold text-sm ${algorithm === a.id ? 'text-[#FF6A2C]' : (isLight ? 'text-black' : 'text-white')}`}>{a.label}</div>
                   <div className="text-xs text-white/50 mt-0.5">{a.desc}</div>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="h-px bg-white/5" />
+          <div className={`h-px ${isLight ? 'bg-black/10' : 'bg-white/5'}`} />
 
           <div>
             <div className="text-xs font-mono tracking-widest text-[#FF6A2C] mb-1">// TUNING</div>
-            <h3 className="text-white font-bold text-base mb-4">Stabilization Strength</h3>
+            <h3 className="font-bold  text-base mb-4">Stabilization Strength</h3>
             <div className="flex items-center justify-between mb-3">
-              <span className="text-white/60 text-sm">Aggressiveness</span>
+              <span className={`text-sm ${isLight ? 'text-black/70' : 'text-white/60'}`}>Aggressiveness</span>
               <span className="text-[#FF2E63] font-mono text-sm">{strength[0].toFixed(2)}</span>
             </div>
             <Slider
@@ -444,19 +508,10 @@ export default function StabilizeOnly() {
               max={1}
               step={0.05}
             />
-            <div className="flex justify-between text-[10px] text-white/40 font-mono mt-2">
-              <span>Subtle</span>
-              <span>Aggressive</span>
-            </div>
+
           </div>
 
-          <div className="h-px bg-white/5" />
 
-          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
-            <div className="text-xs font-mono tracking-widest text-white/40 mb-2">ANCHORS</div>
-            <div className="text-2xl font-bold text-white font-mono">{keyframes.length}</div>
-            <div className="text-xs text-white/50 mt-1">Click flag markers on the timeline to remove</div>
-          </div>
 
           {stabilizedVideo ? (
             <Button
