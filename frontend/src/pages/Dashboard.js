@@ -32,9 +32,21 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const { user, logout, runPipelineWithQuota } = useAuth();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const inputVideoRef = useRef(null);
+  const outputVideoRef = useRef(null);
+  const [isComparing, setIsComparing] = useState(false);
+  const syncPlay = (restart) => {
+    const a = inputVideoRef.current, b = outputVideoRef.current;
+    if (!a || !b) return;
+    if (!restart && (!a.paused || !b.paused)) { a.pause(); b.pause(); setIsComparing(false); return; }
+    if (restart || a.ended || b.ended) { a.currentTime = 0; b.currentTime = 0; }
+    else { try { b.currentTime = a.currentTime; } catch (_) {} }
+    Promise.all([a.play().then(()=>1).catch(()=>0), b.play().then(()=>1).catch(()=>0)]).then(r=>setIsComparing(r.some(Boolean)));
+  };
   const [upgradeReason, setUpgradeReason] = useState('manual');
   const [videoFile, setVideoFile] = useState(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
+  const [outputVideoUrl, setOutputVideoUrl] = useState(null);
   const [videoId, setVideoId] = useState(null);
   const [totalFrames, setTotalFrames] = useState(600);
   const [currentFrame, setCurrentFrame] = useState(0);
@@ -177,6 +189,7 @@ export default function Dashboard() {
       const url = URL.createObjectURL(res.data);
       setVideoFile(video.filename);
       setVideoPreviewUrl(url);
+      setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; }); setIsComparing(false);
       setVideoId(video.video_id);
       setProcessing(false);
       setTotalFrames(600);
@@ -213,6 +226,7 @@ export default function Dashboard() {
     }
     setVideoFile(null);
     setVideoPreviewUrl(null);
+    setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; }); setIsComparing(false);
     setVideoId(null);
     setProcessing(false);
     setFrameRange([0, 600]);
@@ -235,6 +249,7 @@ export default function Dashboard() {
 
       setVideoFile(uploaded?.filename || file.name);
       setVideoPreviewUrl(URL.createObjectURL(file));
+      setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; }); setIsComparing(false);
       setVideoId(uploaded?.video_id || null);
       setProcessing(false);
       setTotalFrames(600);
@@ -421,8 +436,7 @@ export default function Dashboard() {
         responseType: 'blob',
       });
       const url = URL.createObjectURL(res.data);
-      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
-      setVideoPreviewUrl(url);
+      setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; }); setIsComparing(false);
       setTrackingVideoKey(Date.now());
       setLastEditedAt(Date.now());
       toast.success('Tracking complete — BoT-SORT output loaded');
@@ -460,8 +474,7 @@ export default function Dashboard() {
         responseType: 'blob',
       });
       const url = URL.createObjectURL(res.data);
-      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
-      setVideoPreviewUrl(url);
+      setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; }); setIsComparing(false);
       setLastEditedAt(Date.now());
       toast.success('Pipeline complete — stabilized & detected video ready');
       loadVideos();
@@ -670,35 +683,29 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <div className="relative w-full h-full">
-                  <video
-                    key={`${videoId}-${lastEditedAt || 0}`}
-                    ref={(el) => setVideoRef(el)}
-                    src={videoPreviewUrl}
-                    className="w-full h-full object-cover"
-                    controls
-                    muted
-                    onLoadedMetadata={() => {
-                      if (videoRef) {
-                        const duration = videoRef.duration;
-                        const estimatedFrames = Math.max(Math.round(duration * 30), 1);
-                        setTotalFrames(estimatedFrames);
-                        setCurrentFrame(0);
-                      }
-                    }}
-                    onTimeUpdate={() => {
-                      if (videoRef && totalFrames > 0) {
-                        const progress = videoRef.currentTime / videoRef.duration;
-                        const frame = Math.round(progress * (totalFrames - 1));
-                        setCurrentFrame(frame);
-                      }
-                    }} preload="metadata" />
-                  <button
-                    onClick={() => navigate(`/analysis?video=${videoId}`)}
-                    className="absolute bottom-6 right-6 z-20 flex items-center gap-2 px-4 py-2 rounded-full bg-black/70 backdrop-blur-md text-white hover:bg-white/10 border border-white/20 transition-colors"
-                  >
-                    <Play size={14} weight="bold" />
-                    Analyze Telemetry
-                  </button>
+                  <div className="absolute inset-0 z-30 flex flex-col bg-black min-h-0"><div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/15 bg-black"><div className="relative min-h-0 min-w-0 bg-black flex items-center justify-center overflow-hidden"><span className="pointer-events-none absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold text-white/90 uppercase">Input Video</span><video
+ key={`${videoId}-${lastEditedAt || 0}`}
+ 
+ src={videoPreviewUrl}
+ 
+ controls
+ muted
+ onLoadedMetadata={() => {
+ if (videoRef) {
+ const duration = videoRef.duration;
+ const estimatedFrames = Math.max(Math.round(duration * 30), 1);
+ setTotalFrames(estimatedFrames);
+ setCurrentFrame(0);
+ }
+ }}
+ onTimeUpdate={() => {
+ if (videoRef && totalFrames > 0) {
+ const progress = videoRef.currentTime / videoRef.duration;
+ const frame = Math.round(progress * (totalFrames - 1));
+ setCurrentFrame(frame);
+ }
+ }} preload="metadata" className="w-full h-full object-contain bg-black" ref={(el)=>{inputVideoRef.current=el;setVideoRef(el);}} onEnded={()=>setIsComparing(false)} onPause={()=>setIsComparing(false)} /></div><div className="relative min-h-0 min-w-0 bg-black flex items-center justify-center overflow-hidden"><span className="pointer-events-none absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold text-[#FF6A2C] uppercase">Output Video</span>{outputVideoUrl ? (<video key={outputVideoUrl} ref={outputVideoRef} src={outputVideoUrl} controls preload="metadata" onEnded={()=>setIsComparing(false)} onPause={()=>setIsComparing(false)} className="w-full h-full object-contain bg-black" />) : (<div className="text-center px-4 text-xs text-white/40">Output video will appear here after Run Pipeline</div>)}</div></div><div className="shrink-0 px-3 py-1.5 bg-[#0A0A0A] border-t border-white/10 flex items-center justify-between gap-2"><span className="text-[11px] font-mono text-white/50 truncate">Side-by-Side Comparison</span><div className="flex items-center gap-2 shrink-0"><button type="button" data-testid="compare-restart-button" disabled={!outputVideoUrl} onClick={()=>syncPlay(true)} className="px-2.5 py-1 rounded-md border border-white/15 text-[11px] font-semibold text-white/80 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed">Restart Both</button><button type="button" data-testid="compare-play-button" disabled={!outputVideoUrl} onClick={()=>syncPlay(false)} className="px-3 py-1 rounded-md bg-[#FF2E63] hover:bg-[#FF2E63]/90 text-[11px] font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed">{isComparing ? "Pause Both" : "Compare / Play Both"}</button></div></div></div>
+                  
                   {processing && (
                     <>
                       {/* Active Bounding Box */}
@@ -746,8 +753,8 @@ export default function Dashboard() {
 
             {/* Frame Range Timeline */}
             {videoFile && (
-              <div className="mt-2 shrink-0 rounded-2xl border border-white/5 p-3" style={{ backgroundColor: '#0A0A0A' }} data-testid="dashboard-timeline">
-                <div className="flex items-center justify-between mb-3">
+              <div className="mt-1.5 shrink-0 rounded-2xl border border-white/5 px-3 py-1.5" style={{ backgroundColor: '#0A0A0A' }} data-testid="dashboard-timeline">
+                <div className="flex items-center justify-between mb-1">
                   <div className="flex items-center gap-3">
                     <div className="text-xs font-mono tracking-widest text-[#FF2E63]">// FRAMES</div>
                     <div className="text-white text-sm font-bold">
@@ -778,7 +785,7 @@ export default function Dashboard() {
                         videoEl.currentTime = (frame / Math.max(totalFrames, 1)) * videoEl.duration;
                       }
                     }}
-                    className="w-full h-2 bg-black/5 rounded-lg appearance-none cursor-pointer accent-[#FF2E63] mt-4"
+                    className="w-full h-2 bg-black/5 rounded-lg appearance-none cursor-pointer accent-[#FF2E63] mt-1.5"
                   />
                   <div
                     className="absolute top-1 -translate-x-1/2 pointer-events-none"
@@ -787,7 +794,7 @@ export default function Dashboard() {
                     <div className="w-0.5 h-5 bg-[#FF2E63]" />
                   </div>
                 </div>
-                <div className="mt-3 flex items-center justify-between text-[10px] font-mono text-white/40">
+                <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-white/40">
                   <span>0</span><span>{Math.floor(totalFrames / 4)}</span><span>{Math.floor(totalFrames / 2)}</span><span>{Math.floor(totalFrames * 0.75)}</span><span>{totalFrames}</span>
                 </div>
               </div>
