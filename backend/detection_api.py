@@ -1,3 +1,4 @@
+import json
 import logging
 import subprocess
 from pathlib import Path
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from auth import get_current_user
 from database import SessionLocal, get_db
-from detect_service import run_detection_with_stats
+from detect_service import CONF_THRESHOLD, IOU_THRESHOLD, run_detection_with_stats
 from models import User, Video, VideoStatus
 
 logger = logging.getLogger(__name__)
@@ -44,13 +45,13 @@ def _get_detected_dir(user_id: int, video_id: str) -> Path:
 def run_detection_endpoint(
     video_id: str,
     background_tasks: BackgroundTasks,
-    confidence: float = Query(0.7, ge=0.0, le=1.0),
-    iou: float = Query(0.5, ge=0.0, le=1.0),
+    confidence: float = Query(CONF_THRESHOLD, ge=0.0, le=1.0),
+    iou: float = Query(IOU_THRESHOLD, ge=0.0, le=1.0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
-    Run YOLOv8 detection & tracking on the user's video using weights/best.pt.
+    Run YOLOv8 detection & BoT-SORT tracking on the user's video using weights/best.pt.
     Output is saved under outputs/detected/<user_id>/<video_id>/.
     """
     video = (
@@ -99,15 +100,12 @@ def run_detection_endpoint(
                 if ok:
                     v.detected_path = str(output_path)
                     v.detected_filename = output_filename
-                    # /videos/{video_id}/stream serves detected_path, so we do NOT
-                    # overwrite file_path/filename (that would break downloads).
                     v.status = VideoStatus.completed
-                    # Persist detection stats for analysis charts.
                     try:
                         out_dir = _get_detected_dir(user_id, video_id)
-                        stats_clean = {k: v for k, v in stats.items() if k not in {"ok", "error"}}
+                        stats_clean = {k: val for k, val in stats.items() if k not in {"ok", "error"}}
                         (out_dir / "detection_stats.json").write_text(
-                            __import__("json").dumps(stats_clean, indent=2), encoding="utf-8"
+                            json.dumps(stats_clean, indent=2), encoding="utf-8"
                         )
                     except Exception:
                         logger.exception("Failed to save detection stats for video_id=%s", video_id)
@@ -132,7 +130,7 @@ def run_detection_endpoint(
     return {
         "status": "processing",
         "video_id": video_id,
-        "message": "Detection started using YOLOv8 (best.pt)",
+        "message": "Detection started using YOLOv8 (best.pt) + BoT-SORT",
     }
 
 
