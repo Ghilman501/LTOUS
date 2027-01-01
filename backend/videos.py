@@ -138,9 +138,46 @@ def list_videos(current_user: User = Depends(get_current_user), db: Session = De
     return {"videos": [v.to_dict() for v in videos]}
 
 
+
+def _probe_fps(path: Path) -> Optional[float]:
+    try:
+        r = subprocess.run(["ffmpeg", "-i", str(path)], capture_output=True, text=True, timeout=15)
+        m = re.search(r"Video:[^\n]*?\b([\d.]+)\s*fps", r.stderr) or re.search(r"Video:[^\n]*?\b([\d.]+)\s*tbr", r.stderr)
+        if m:
+            fps = float(m.group(1))
+            if 0.1 <= fps <= 240.0:
+                return fps
+    except Exception:
+        pass
+    return None
+
+
+def _retime_video(src: Path, speed: float):
+    pts = 1.0 / speed
+    out_tmp = src.with_name(f"{src.stem}_spd.mp4")
+    fps = _probe_fps(src)
+    cmd = ["ffmpeg", "-y", "-i", str(src), "-vf", f"setpts={pts:.6f}*PTS"]
+    cmd += ["-r", f"{max(0.5, round(fps * speed, 3)):.3f}"] if fps else ["-vsync", "vfr"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-g", "10", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(out_tmp)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except Exception:
+        out_tmp.unlink(missing_ok=True)
+        raise
+    if proc.returncode != 0 or not out_tmp.is_file() or out_tmp.stat().st_size == 0:
+        out_tmp.unlink(missing_ok=True)
+        raise RuntimeError(proc.stderr[-300:] or "ffmpeg failed")
+    final = src.with_suffix(".mp4")
+    if final != src:
+        src.unlink(missing_ok=True)
+    out_tmp.replace(final)
+    return final, final.stat().st_size, "video/mp4"
+
+
 @router.post("/upload")
 async def upload_video(
     file: UploadFile = File(...),
+    speed: float = Form(1.0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -155,6 +192,8 @@ async def upload_video(
             },
         )
 
+    if not (0.05 <= speed <= 4.0):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Speed must be between 0.05x and 4.0x")
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_VIDEO_EXTENSIONS:
         raise HTTPException(
@@ -187,6 +226,15 @@ async def upload_video(
         saved_path.unlink(missing_ok=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to store uploaded video")
 
+    retime_mime = None
+    if abs(speed - 1.0) > 1e-3:
+        try:
+            saved_path, total_bytes, retime_mime = _retime_video(saved_path, speed)
+            ext = ".mp4"
+        except Exception as exc:
+            saved_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to apply {speed}x speed: {exc}")
+
     duration, width, height = _probe_video(saved_path)
 
     if current_user.plan_type != "pro":
@@ -214,7 +262,7 @@ async def upload_video(
             )
         db.refresh(current_user)
 
-    mime_type = file.content_type or "video/mp4"
+    mime_type = retime_mime or file.content_type or "video/mp4"
     if ext == ".mp4":
         mime_type = "video/mp4"
 

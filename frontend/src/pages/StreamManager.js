@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import UploadSpeedModal from '../components/UploadSpeedModal';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
@@ -74,29 +75,33 @@ export default function StreamManager() {
     setThumbnails(newThumbnails);
   };
 
-  const uploadFiles = async (files) => {
+  const [pendingUploadFiles, setPendingUploadFiles] = useState(null);
+
+  const uploadFiles = async (files, speed = 1) => {
     if (!files || files.length === 0) return;
     setUploading(true);
     for (const file of files) {
       try {
         const formData = new FormData();
         formData.append('file', file);
+        formData.append('speed', String(speed));
         await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
-        toast.success(`Uploaded ${file.name}`);
+        toast.success(speed !== 1 ? `Uploaded ${file.name} at ${speed}x` : `Uploaded ${file.name}`);
       } catch (err) {
         toast.error(errorMessage(err, `Failed to upload ${file.name}`));
       }
     }
     setUploading(false);
+    setPendingUploadFiles(null);
     loadVideos();
   };
 
-  const handleFileChange = (e) => uploadFiles(Array.from(e.target.files));
+  const handleFileChange = (e) => { const list = Array.from(e.target.files || []); e.target.value = ''; if (list.length) setPendingUploadFiles(list); };
 
   const handleDrop = (e) => {
     e.preventDefault();
     setDragOver(false);
-    uploadFiles(Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('video/')));
+    const list = Array.from(e.dataTransfer.files || []).filter(f => f.type.startsWith('video/')); if (list.length) setPendingUploadFiles(list);
   };
 
   const handleDelete = async (video_id) => {
@@ -371,6 +376,7 @@ export default function StreamManager() {
           </div>
         </DialogContent>
       </Dialog>
+          <UploadSpeedModal open={Boolean(pendingUploadFiles?.length)} files={pendingUploadFiles} uploading={uploading} onCancel={() => setPendingUploadFiles(null)} onConfirm={(speed) => uploadFiles(pendingUploadFiles, speed)} />
     </div>
   );
 }

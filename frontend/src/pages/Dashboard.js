@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
+import UploadSpeedModal from '../components/UploadSpeedModal';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
@@ -51,6 +52,8 @@ export default function Dashboard() {
   const [upgradeReason, setUpgradeReason] = useState('manual');
   const [videoFile, setVideoFile] = useState(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
+  const [pendingUploadFiles, setPendingUploadFiles] = useState(null);
+  const [uploadSubmitting, setUploadSubmitting] = useState(false);
   const [outputVideoUrl, setOutputVideoUrl] = useState(null);
   const [videoId, setVideoId] = useState(null);
   const [totalFrames, setTotalFrames] = useState(600);
@@ -297,19 +300,37 @@ export default function Dashboard() {
     setShowSavePrompt(false);
   };
 
-  const handleVideoUpload = async (e) => {
+  const handleVideoUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) setPendingUploadFiles([file]);
+  };
+
+  const confirmVideoUpload = async (speed = 1) => {
+    const file = pendingUploadFiles?.[0];
     if (!file) return;
+    setUploadSubmitting(true);
+    const tid = speed !== 1 ? toast.loading(`Applying ${speed}x speed & uploading...`) : null;
 
     try {
       // Upload only (reserve quota). Pipeline runs when user clicks "Run Pipeline".
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('speed', String(speed));
       const { data } = await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
       const uploaded = data.video;
 
       setVideoFile(uploaded?.filename || file.name);
-      setVideoPreviewUrl(URL.createObjectURL(file));
+      let previewUrl = URL.createObjectURL(file);
+      if (speed !== 1 && uploaded?.video_id) {
+        try {
+          const inRes = await axios.get(`${API}/videos/${uploaded.video_id}/stream`, { withCredentials: true, params: { variant: 'original', t: Date.now() }, responseType: 'blob' });
+          URL.revokeObjectURL(previewUrl);
+          previewUrl = URL.createObjectURL(inRes.data);
+        } catch (_) {}
+      }
+      setVideoPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return previewUrl; });
+      setPendingUploadFiles(null);
       setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; }); setIsComparing(false);
       setVideoId(uploaded?.video_id || null);
       if (uploaded?.video_id) writeDashState({ videoId: uploaded.video_id, videoFile: uploaded?.filename || file.name, outputVariant: null, lastEditedAt: uploaded?.updated_at || uploaded?.upload_time || Date.now() });
@@ -318,9 +339,11 @@ export default function Dashboard() {
       setFrameRange([0, 600]);
       setCurrentFrame(0);
       setLastEditedAt(uploaded?.updated_at || uploaded?.upload_time || Date.now());
-      toast.success('Video uploaded. Click "Run Pipeline" to stabilize + detect.');
+      toast.success(speed !== 1 ? `Uploaded at ${speed}x (${Number(uploaded?.duration || 0).toFixed(1)}s). Click "Run Pipeline".` : 'Video uploaded. Click "Run Pipeline" to stabilize + detect.', tid ? { id: tid } : undefined);
       loadVideos();
     } catch (err) {
+      if (tid) toast.dismiss(tid);
+      setPendingUploadFiles(null);
       const detail = err?.response?.data?.detail;
       const msg = typeof detail === 'string' ? detail : detail?.message;
       if (detail?.code === 'FREE_LIMIT_REACHED') {
@@ -329,7 +352,7 @@ export default function Dashboard() {
       }
       toast.error(msg || 'Upload failed');
     } finally {
-      e.target.value = '';
+      setUploadSubmitting(false);
     }
   };
 
@@ -1424,6 +1447,7 @@ export default function Dashboard() {
         onOpenChange={setShowUpgradeModal}
         reason={upgradeReason}
       />
+          <UploadSpeedModal open={Boolean(pendingUploadFiles?.length)} files={pendingUploadFiles} uploading={uploadSubmitting} onCancel={() => setPendingUploadFiles(null)} onConfirm={confirmVideoUpload} />
     </div>
   );
 }

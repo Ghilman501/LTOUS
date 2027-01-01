@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import UploadSpeedModal from '../components/UploadSpeedModal';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { Button } from '@/components/ui/button';
@@ -58,6 +59,7 @@ export default function StabilizeOnly() {
   const [videoKey, setVideoKey] = useState(0);
   const [videos, setVideos] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [pendingUploadFiles, setPendingUploadFiles] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   const [themeMode, setThemeMode] = useState(() => {
     try {
@@ -164,15 +166,26 @@ export default function StabilizeOnly() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  const handleVideoUpload = async (e) => {
+  const handleVideoUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) setPendingUploadFiles([file]);
+  };
+
+  const confirmVideoUpload = async (speed = 1) => {
+    const file = pendingUploadFiles?.[0];
     if (!file) return;
     setUploading(true);
+    const tid = speed !== 1 ? toast.loading(`Applying ${speed}x speed & uploading...`) : null;
     try {
       const formData = new FormData();
       formData.append('file', file);
-      await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
-      toast.success(`Uploaded ${file.name}`);
+      formData.append('speed', String(speed));
+      const { data } = await axios.post(`${API}/videos/upload`, formData, { withCredentials: true });
+      const targetId = data?.video?.video_id;
+      toast.success(speed !== 1 ? `Uploaded ${file.name} at ${speed}x` : `Uploaded ${file.name}`, tid ? { id: tid } : undefined);
+      setPendingUploadFiles(null);
+      if (targetId) { await loadVideos(); writePS({ videoId: targetId }); navigate(`/stabilize?video=${targetId}`); return; }
       const updatedVideos = await loadVideos();
       const newVideo = updatedVideos.find(v => v.filename === file.name);
       if (newVideo) {
@@ -180,6 +193,8 @@ export default function StabilizeOnly() {
         navigate(`/stabilize?video=${newVideo.video_id}`);
       }
     } catch (err) {
+      if (tid) toast.dismiss(tid);
+      setPendingUploadFiles(null);
       toast.error('Upload failed');
     } finally {
       setUploading(false);
@@ -582,6 +597,7 @@ export default function StabilizeOnly() {
         onOpenChange={setShowUpgradeModal}
         reason="limit"
       />
+          <UploadSpeedModal open={Boolean(pendingUploadFiles?.length)} files={pendingUploadFiles} uploading={uploading} onCancel={() => setPendingUploadFiles(null)} onConfirm={confirmVideoUpload} />
     </div>
   );
 }
