@@ -493,9 +493,9 @@ export default function Dashboard() {
   };
 
   return (
-    <div data-testid="dashboard-page" className="min-h-screen dark-workspace flex" style={{ backgroundColor: darkMode ? '#0E0E0E' : '#FFFFFF', fontFamily: 'Inter, sans-serif', color: darkMode ? '#FFFFFF' : '#000000' }}>
+    <div data-testid="dashboard-page" className="h-screen overflow-hidden dark-workspace flex" style={{ backgroundColor: darkMode ? '#0E0E0E' : '#FFFFFF', fontFamily: 'Inter, sans-serif', color: darkMode ? '#FFFFFF' : '#000000' }}>
       {/* Sidebar */}
-      <aside className="w-24 border-r border-white/5 flex flex-col items-center py-5 gap-1 sticky top-0 h-screen" style={{ backgroundColor: '#0A0A0A' }}>
+      <aside className="w-24 shrink-0 border-r border-white/5 flex flex-col items-center py-4 gap-1 h-screen overflow-y-auto" style={{ backgroundColor: '#0A0A0A' }}>
         <button
           type="button"
           data-testid="sidebar-logo"
@@ -545,9 +545,9 @@ export default function Dashboard() {
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {/* Header */}
-        <header className="border-b border-white/5 px-6 py-3 flex items-center justify-between flex-wrap gap-2 max-w-full" style={{ backgroundColor: '#0A0A0A' }}>
+        <header className="shrink-0 border-b border-white/5 px-6 py-2.5 flex items-center justify-between flex-wrap gap-2 max-w-full" style={{ backgroundColor: '#0A0A0A' }}>
           <div className="flex items-center gap-4">
             <button className="text-white/60 hover:text-white text-sm flex items-center gap-1.5">
               <span className="text-white/40">New Folder</span>
@@ -634,12 +634,12 @@ export default function Dashboard() {
         </header>
 
         {/* Workspace */}
-        <div className="flex-1 flex">
+        <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* Video Player Area */}
-          <main className="flex-1 p-6 flex flex-col">
-            <div className="relative flex-1 rounded-2xl overflow-x-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="video-workspace">
+          <main className="flex-1 min-w-0 min-h-0 p-4 flex flex-col overflow-hidden">
+            <div className="relative flex-1 min-h-[180px] rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="video-workspace">
               {!videoFile ? (
-                <div className="flex flex-col lg:flex-row items-center gap-12 p-12">
+                <div className="flex flex-col lg:flex-row items-center gap-8 p-6">
                   <div className="text-center lg:text-left max-w-xs">
                     <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-2">// READY</div>
                     <h2 className="text-2xl font-bold text-white">Start with a mission video</h2>
@@ -660,7 +660,7 @@ export default function Dashboard() {
                       className="hidden"
                       data-testid="video-upload-input"
                     />
-                    <div className="w-80 h-56 rounded-2xl border-2 border-dashed border-white/15 hover:border-[#FF2E63] flex flex-col items-center justify-center gap-3 transition-colors">
+                    <div className="w-72 h-44 rounded-2xl border-2 border-dashed border-white/15 hover:border-[#FF2E63] flex flex-col items-center justify-center gap-3 transition-colors">
                       <Upload size={32} weight="bold" className="text-white" />
                       <div className="text-white font-bold">Click to upload</div>
                       <div className="text-white/40 text-sm">or, drag and drop a file here</div>
@@ -676,7 +676,6 @@ export default function Dashboard() {
                     src={videoPreviewUrl}
                     className="w-full h-full object-cover"
                     controls
-                    autoPlay
                     muted
                     onLoadedMetadata={() => {
                       if (videoRef) {
@@ -692,8 +691,7 @@ export default function Dashboard() {
                         const frame = Math.round(progress * (totalFrames - 1));
                         setCurrentFrame(frame);
                       }
-                    }}
-                  />
+                    }} preload="metadata" />
                   <button
                     onClick={() => navigate(`/analysis?video=${videoId}`)}
                     className="absolute bottom-6 right-6 z-20 flex items-center gap-2 px-4 py-2 rounded-full bg-black/70 backdrop-blur-md text-white hover:bg-white/10 border border-white/20 transition-colors"
@@ -748,7 +746,7 @@ export default function Dashboard() {
 
             {/* Frame Range Timeline */}
             {videoFile && (
-              <div className="mt-4 rounded-2xl border border-white/5 p-4" style={{ backgroundColor: '#0A0A0A' }} data-testid="dashboard-timeline">
+              <div className="mt-2 shrink-0 rounded-2xl border border-white/5 p-3" style={{ backgroundColor: '#0A0A0A' }} data-testid="dashboard-timeline">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-3">
                     <div className="text-xs font-mono tracking-widest text-[#FF2E63]">// FRAMES</div>
@@ -795,21 +793,21 @@ export default function Dashboard() {
               </div>
             )}
           {videosLoading ? (
-            <div className="mt-6 text-center py-8 text-white/40">Loading your videos…</div>
+            <div className="mt-2 shrink-0 text-center py-3 text-sm text-white/40">Loading your videos…</div>
           ) : videos.length === 0 ? (
-            <div className="mt-6 text-center py-8 text-white/40">
+            <div className="mt-2 shrink-0 text-center py-3 text-sm text-white/40">
               <p>No videos in your library yet. Upload your first mission video above.</p>
             </div>
           ) : (
-            <div className="mt-6">
-              <div className="flex items-center justify-between mb-4">
+            <div className="mt-3 shrink-0 flex flex-col max-h-[42%] min-h-0">
+              <div className="flex items-center justify-between mb-2 shrink-0">
                 <h3 className="text-white font-bold text-lg">Your Videos</h3>
                 <span className="text-xs text-white/40 font-mono">{videos.length} {videos.length === 1 ? 'video' : 'videos'}</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-1 lg:grid-cols-2 lg:grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="flex-1 min-h-0 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {videos.map((video) => (
-                  <div key={video.video_id} className="rounded-xl border border-white/10 p-4 bg-black/30 hover:border-[#FF2E63]/50 transition-colors">
-                    <div className="relative h-32 rounded-lg overflow-x-hidden bg-white/10 mb-3 cursor-pointer" onClick={() => handleLibraryVideoClick(video)}>
+                  <div key={video.video_id} className="rounded-xl border border-white/10 p-3 bg-black/30 hover:border-[#FF2E63]/50 transition-colors">
+                    <div className="relative h-24 rounded-lg overflow-hidden bg-white/10 mb-2 cursor-pointer" onClick={() => handleLibraryVideoClick(video)}>
                       {videoThumbnails[video.video_id] ? (
                         <img
                           src={videoThumbnails[video.video_id]}
@@ -852,7 +850,7 @@ export default function Dashboard() {
         </main>
 
           {/* Controls Panel */}
-          <aside className="w-80 border-l border-white/5 p-6 space-y-7 overflow-y-auto" style={{ backgroundColor: '#0A0A0A' }}>
+          <aside className="w-80 shrink-0 min-h-0 border-l border-white/5 p-4 pb-0 space-y-3.5 overflow-y-auto" style={{ backgroundColor: '#0A0A0A' }}>
             <div data-testid="stabilization-controls">
               <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// MODULE</div>
               <h3 className="text-white font-bold text-base mb-4">Stabilization Algorithm</h3>
@@ -955,7 +953,8 @@ export default function Dashboard() {
             >
               View Telemetry & Analytics
             </button>
-            <button
+            <div className="sticky bottom-0 z-10 -mx-4 px-4 py-3 border-t border-white/5" style={{ backgroundColor: '#0A0A0A' }}>
+              <button
               data-testid="run-pipeline-btn"
               onClick={handleRunPipeline}
               disabled={!videoId || processing}
@@ -964,6 +963,7 @@ export default function Dashboard() {
             >
               {processing ? 'Processing…' : 'Run Pipeline'}
             </button>
+            </div>
           </aside>
         </div>
       </div>

@@ -98,6 +98,7 @@ export default function StabilizeOnly() {
     }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const loadVideoInfo = async () => {
     try {
       const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
@@ -241,9 +242,9 @@ export default function StabilizeOnly() {
   }
 
   return (
-    <div data-testid="stabilize-page" className={`min-h-screen flex flex-col ${isLight ? 'bg-white text-black' : 'dark-workspace text-white'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0E0E0E', color: isLight ? '#000000' : '#FFFFFF', fontFamily: 'Inter, sans-serif' }}>
+    <div data-testid="stabilize-page" className={`h-screen overflow-hidden flex flex-col ${isLight ? 'bg-white text-black' : 'dark-workspace text-white'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0E0E0E', color: isLight ? '#000000' : '#FFFFFF', fontFamily: 'Inter, sans-serif' }}>
       {/* Header */}
-      <header className={`border-b px-6 py-3 flex items-center justify-between ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
+      <header className={`shrink-0 border-b px-6 py-2.5 flex items-center justify-between ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
         <div className="flex items-center gap-4">
           <button
             data-testid="back-button"
@@ -347,19 +348,18 @@ export default function StabilizeOnly() {
         </div>
       </header>
 
-      <div className="flex-1 flex">
+      <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Video Preview */}
-        <main className="flex-1 p-6 flex flex-col">
-          <div className="relative flex-1 rounded-2xl overflow-x-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="stabilize-preview">
+        <main className="flex-1 min-w-0 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto">
+          <div className="relative flex-1 min-h-[180px] rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="stabilize-preview">
             {videoInfo ? (
               <video
                 key={videoKey}
                 src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`}
                 className="w-full h-full object-cover"
-                controls
-              />
+                controls preload="metadata" />
             ) : (
-              <label className="cursor-pointer flex flex-col items-center justify-center h-full w-full p-12">
+              <label className="cursor-pointer flex flex-col items-center justify-center h-full w-full p-6">
                 <input
                   type="file"
                   accept="video/*"
@@ -427,13 +427,12 @@ export default function StabilizeOnly() {
 
               {/* Stabilized Video Preview */}
               <div className="mb-4 rounded-xl border border-white/10 p-4 bg-black/20">
-                <div className="relative h-32 rounded-lg overflow-x-hidden bg-black mb-3 flex items-center justify-center">
+                <div className="relative h-24 rounded-lg overflow-hidden bg-black mb-2 flex items-center justify-center">
                   <video
                     key={videoKey}
                     src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`}
                     className="w-full h-full object-cover"
-                    controls
-                  />
+                    controls preload="metadata" />
                 </div>
                 <div className="text-xs text-white/60 font-mono text-center">
                   {stabilizedVideo.filename}
@@ -468,7 +467,7 @@ export default function StabilizeOnly() {
         </main>
 
         {/* Controls Panel */}
-        <aside className={`w-80 border-l p-6 space-y-6 overflow-y-auto ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
+        <aside className={`w-80 shrink-0 min-h-0 border-l p-4 space-y-4 overflow-y-auto ${isLight ? 'border-black/10' : 'border-white/5'}`} style={{ backgroundColor: isLight ? '#FFFFFF' : '#0A0A0A' }}>
           <div>
             <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// ALGORITHM</div>
             <h3 className="font-bold  text-base mb-4">Choose Stabilizer</h3>

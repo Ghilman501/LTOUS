@@ -30,6 +30,7 @@ export default function StreamManager() {
     if (user) {
       loadVideos();
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   const errorMessage = (err, fallback) => {
