@@ -328,7 +328,7 @@ export default function Detection() {
 
       <div className="flex-1 flex">
         {/* Video Preview */}
-        <main className="flex-1 p-6 flex flex-col">
+        <main className="flex-1 min-h-0 p-6 flex flex-col overflow-y-auto">
           <div className="relative flex-1 rounded-2xl overflow-x-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="detection-preview">
             {videoInfo ? (
               <video
@@ -336,7 +336,7 @@ export default function Detection() {
                 src={`${API}/videos/${videoId}/stream?variant=${detectedVideo ? 'detected' : 'original'}&t=${videoKey}`}
                 className="w-full h-full object-cover"
                 controls
-              />
+               preload="metadata"/>
             ) : (
               <label className="cursor-pointer flex flex-col items-center justify-center h-full w-full p-12">
                 <input
@@ -395,7 +395,7 @@ export default function Detection() {
                     src={`${API}/videos/${videoId}/stream?variant=${detectedVideo ? 'detected' : 'original'}&t=${videoKey}`}
                     className="w-full h-full object-cover"
                     controls
-                  />
+                   preload="metadata"/>
                 </div>
                 <div className="text-xs text-white/60 font-mono text-center">
                   {detectedVideo.filename}

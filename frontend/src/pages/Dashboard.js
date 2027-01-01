@@ -493,7 +493,7 @@ export default function Dashboard() {
   };
 
   return (
-    <div data-testid="dashboard-page" className="min-h-screen dark-workspace flex" style={{ backgroundColor: darkMode ? '#0E0E0E' : '#FFFFFF', fontFamily: 'Inter, sans-serif', color: darkMode ? '#FFFFFF' : '#000000' }}>
+    <div data-testid="dashboard-page" className="h-screen overflow-hidden flex dark-workspace" style={{ backgroundColor: darkMode ? '#0E0E0E' : '#FFFFFF', fontFamily: 'Inter, sans-serif', color: darkMode ? '#FFFFFF' : '#000000' }}>
       {/* Sidebar */}
       <aside className="w-24 border-r border-white/5 flex flex-col items-center py-5 gap-1 sticky top-0 h-screen" style={{ backgroundColor: '#0A0A0A' }}>
         <button
@@ -636,7 +636,7 @@ export default function Dashboard() {
         {/* Workspace */}
         <div className="flex-1 flex">
           {/* Video Player Area */}
-          <main className="flex-1 p-6 flex flex-col">
+          <main className="flex-1 min-h-0 p-6 flex flex-col overflow-y-auto">
             <div className="relative flex-1 rounded-2xl overflow-x-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="video-workspace">
               {!videoFile ? (
                 <div className="flex flex-col lg:flex-row items-center gap-12 p-12">
@@ -676,7 +676,6 @@ export default function Dashboard() {
                     src={videoPreviewUrl}
                     className="w-full h-full object-cover"
                     controls
-                    autoPlay
                     muted
                     onLoadedMetadata={() => {
                       if (videoRef) {
@@ -693,7 +692,7 @@ export default function Dashboard() {
                         setCurrentFrame(frame);
                       }
                     }}
-                  />
+                   preload="metadata"/>
                   <button
                     onClick={() => navigate(`/analysis?video=${videoId}`)}
                     className="absolute bottom-6 right-6 z-20 flex items-center gap-2 px-4 py-2 rounded-full bg-black/70 backdrop-blur-md text-white hover:bg-white/10 border border-white/20 transition-colors"

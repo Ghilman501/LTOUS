@@ -113,6 +113,7 @@ export default function Analysis() {
     return () => {
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const togglePlay = () => setPlaying(!playing);

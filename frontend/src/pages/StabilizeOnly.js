@@ -98,6 +98,7 @@ export default function StabilizeOnly() {
     }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const loadVideoInfo = async () => {
     try {
       const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
@@ -109,6 +110,7 @@ export default function StabilizeOnly() {
   };
 
   // Load video info
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!videoId || !user) return;
     loadVideoInfo();
@@ -177,6 +179,7 @@ export default function StabilizeOnly() {
       }
     }, 2000);
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoId, processing, stabilizeStatus?.status, loadVideoInfo]);
 
   const runStabilization = async () => {
@@ -349,7 +352,7 @@ export default function StabilizeOnly() {
 
       <div className="flex-1 flex">
         {/* Video Preview */}
-        <main className="flex-1 p-6 flex flex-col">
+        <main className="flex-1 min-h-0 p-6 flex flex-col overflow-y-auto">
           <div className="relative flex-1 rounded-2xl overflow-x-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="stabilize-preview">
             {videoInfo ? (
               <video
@@ -357,7 +360,7 @@ export default function StabilizeOnly() {
                 src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`}
                 className="w-full h-full object-cover"
                 controls
-              />
+               preload="metadata"/>
             ) : (
               <label className="cursor-pointer flex flex-col items-center justify-center h-full w-full p-12">
                 <input
@@ -433,7 +436,7 @@ export default function StabilizeOnly() {
                     src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`}
                     className="w-full h-full object-cover"
                     controls
-                  />
+                   preload="metadata"/>
                 </div>
                 <div className="text-xs text-white/60 font-mono text-center">
                   {stabilizedVideo.filename}
