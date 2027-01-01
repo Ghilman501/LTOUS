@@ -28,6 +28,11 @@ const SIDEBAR_MODULES = [
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api/v1`;
 
+const DASH_STATE_KEY = 'ltous_dashboard_state';
+const readDashState = () => { try { return JSON.parse(sessionStorage.getItem(DASH_STATE_KEY) || 'null'); } catch (_) { return null; } };
+const writeDashState = (patch) => { try { sessionStorage.setItem(DASH_STATE_KEY, JSON.stringify({ ...(readDashState() || {}), ...patch })); } catch (_) {} };
+const clearDashState = () => { try { sessionStorage.removeItem(DASH_STATE_KEY); } catch (_) {} };
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const { user, logout, runPipelineWithQuota } = useAuth();
@@ -180,17 +185,72 @@ export default function Dashboard() {
     setVideoThumbnails(newThumbnails);
   };
 
+  useEffect(() => {
+    const saved = readDashState();
+    const urlVid = new URLSearchParams(window.location.search).get('video');
+    const targetId = urlVid || saved?.videoId;
+    if (!targetId) return;
+    const same = String(saved?.videoId || '') === String(targetId);
+    if (same && saved?.disStrength) setDisStrength(saved.disStrength);
+    if (same && saved?.confidenceThreshold) setConfidenceThreshold(saved.confidenceThreshold);
+    if (same && saved?.iouThreshold) setIouThreshold(saved.iouThreshold);
+    let cancelled = false;
+    (async () => {
+      try {
+        const inRes = await axios.get(`${API}/videos/${targetId}/stream`, { withCredentials: true, params: { variant: 'original', t: Date.now() }, responseType: 'blob' });
+        const inUrl = URL.createObjectURL(inRes.data);
+        if (cancelled) { URL.revokeObjectURL(inUrl); return; }
+        setVideoId(targetId);
+        setVideoFile(same && saved?.videoFile ? saved.videoFile : `Video ${targetId}`);
+        setVideoPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return inUrl; });
+        setLastEditedAt(same && saved?.lastEditedAt ? saved.lastEditedAt : Date.now());
+        setCurrentFrame(0);
+        setIsComparing(false);
+        const outVar = same ? saved?.outputVariant : null;
+        if (outVar) {
+          const params = { t: Date.now() };
+          if (outVar === 'detected' || outVar === 'stabilized') params.variant = outVar;
+          const outRes = await axios.get(`${API}/videos/${targetId}/stream`, { withCredentials: true, params, responseType: 'blob' });
+          const outUrl = URL.createObjectURL(outRes.data);
+          if (cancelled) { URL.revokeObjectURL(outUrl); return; }
+          setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return outUrl; });
+        }
+      } catch (_) {
+        if (!cancelled && (!urlVid || same)) clearDashState();
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (videoId) writeDashState({ disStrength, confidenceThreshold, iouThreshold });
+  }, [videoId, disStrength, confidenceThreshold, iouThreshold]);
+
+  useEffect(() => {
+    if (!videoId || !videos.length) return;
+    const match = videos.find((v) => String(v.video_id) === String(videoId));
+    if (match?.filename && videoFile !== match.filename) {
+      setVideoFile(match.filename);
+      writeDashState({ videoFile: match.filename });
+    }
+  }, [videoId, videos, videoFile]);
+
   const loadVideoFromStream = async (video) => {
     try {
       const res = await axios.get(`${API}/videos/${video.video_id}/stream`, {
         withCredentials: true,
+        params: { variant: 'original', t: Date.now() },
         responseType: 'blob',
       });
       const url = URL.createObjectURL(res.data);
+      const outVar = video.detected_path ? 'detected' : (video.stabilized_path ? 'stabilized' : null);
       setVideoFile(video.filename);
       setVideoPreviewUrl(url);
       setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; }); setIsComparing(false);
       setVideoId(video.video_id);
+      writeDashState({ videoId: video.video_id, videoFile: video.filename, outputVariant: outVar, lastEditedAt: video.updated_at || video.upload_time || Date.now() });
+      if (outVar) { axios.get(`${API}/videos/${video.video_id}/stream`, { withCredentials: true, params: { variant: outVar, t: Date.now() }, responseType: 'blob' }).then((r) => { const ou = URL.createObjectURL(r.data); setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return ou; }); }).catch(() => {}); }
       setProcessing(false);
       setTotalFrames(600);
       setFrameRange([0, 600]);
@@ -228,6 +288,7 @@ export default function Dashboard() {
     setVideoPreviewUrl(null);
     setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; }); setIsComparing(false);
     setVideoId(null);
+    clearDashState();
     setProcessing(false);
     setFrameRange([0, 600]);
     setCurrentFrame(120);
@@ -251,6 +312,7 @@ export default function Dashboard() {
       setVideoPreviewUrl(URL.createObjectURL(file));
       setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; }); setIsComparing(false);
       setVideoId(uploaded?.video_id || null);
+      if (uploaded?.video_id) writeDashState({ videoId: uploaded.video_id, videoFile: uploaded?.filename || file.name, outputVariant: null, lastEditedAt: uploaded?.updated_at || uploaded?.upload_time || Date.now() });
       setProcessing(false);
       setTotalFrames(600);
       setFrameRange([0, 600]);
@@ -437,6 +499,7 @@ export default function Dashboard() {
       });
       const url = URL.createObjectURL(res.data);
       setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; }); setIsComparing(false);
+      writeDashState({ videoId, videoFile, outputVariant: 'detected', lastEditedAt: Date.now() });
       setTrackingVideoKey(Date.now());
       setLastEditedAt(Date.now());
       toast.success('Tracking complete — BoT-SORT output loaded');
@@ -475,6 +538,7 @@ export default function Dashboard() {
       });
       const url = URL.createObjectURL(res.data);
       setOutputVideoUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return url; }); setIsComparing(false);
+      writeDashState({ videoId, videoFile, outputVariant: 'pipeline', lastEditedAt: Date.now() });
       setLastEditedAt(Date.now());
       toast.success('Pipeline complete — stabilized & detected video ready');
       loadVideos();
