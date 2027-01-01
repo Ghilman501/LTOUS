@@ -63,7 +63,7 @@ export default function Detection() {
         return f + 2;
       });
     }, 60);
-    return () => clearInterval(id);
+    return ( /* LTOUS_MOBILE_WRAP */) => clearInterval(id);
   }, [playing, frameRange]);
 
   useEffect(() => {
@@ -329,7 +329,7 @@ export default function Detection() {
       <div className="flex-1 flex">
         {/* Video Preview */}
         <main className="flex-1 p-6 flex flex-col">
-          <div className="relative flex-1 rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="detection-preview">
+          <div className="relative flex-1 rounded-2xl overflow-x-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="detection-preview">
             {videoInfo ? (
               <video
                 key={videoKey}
@@ -389,7 +389,7 @@ export default function Detection() {
 
               {/* Detected Video Preview */}
               <div className="mb-4 rounded-xl border border-white/10 p-4 bg-black/20">
-                <div className="relative h-32 rounded-lg overflow-hidden bg-black mb-3 flex items-center justify-center">
+                <div className="relative h-32 rounded-lg overflow-x-hidden bg-black mb-3 flex items-center justify-center">
                   <video
                     key={videoKey}
                     src={`${API}/videos/${videoId}/stream?variant=${detectedVideo ? 'detected' : 'original'}&t=${videoKey}`}
@@ -402,7 +402,7 @@ export default function Detection() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-5 gap-2 mb-4">
+              <div className="grid grid-cols-1 lg:grid-cols-5 gap-2 mb-4">
                 {EXPORT_FORMATS.map(f => (
                   <button
                     key={f}

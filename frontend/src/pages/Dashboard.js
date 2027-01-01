@@ -69,7 +69,7 @@ export default function Dashboard() {
   const [exportingProject, setExportingProject] = useState(false);
   const [darkMode, setDarkMode] = useState(() => {
     try {
-      return (localStorage.getItem('ltous_theme') || 'dark') !== 'light';
+      return ( /* LTOUS_MOBILE_WRAP */localStorage.getItem('ltous_theme') || 'dark') !== 'light';
     } catch (_) {
       return true;
     }
@@ -500,7 +500,7 @@ export default function Dashboard() {
           type="button"
           data-testid="sidebar-logo"
           onClick={() => navigate('/')}
-          className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center border border-white/15 bg-black mb-4 shrink-0"
+          className="w-9 h-9 rounded-full overflow-x-hidden flex items-center justify-center border border-white/15 bg-black mb-4 shrink-0"
           title="LTOUS"
         >
           <img
@@ -547,7 +547,7 @@ export default function Dashboard() {
       {/* Main Content */}
       <div className="flex-1 flex flex-col">
         {/* Header */}
-        <header className="border-b border-white/5 px-6 py-3 flex items-center justify-between" style={{ backgroundColor: '#0A0A0A' }}>
+        <header className="border-b border-white/5 px-6 py-3 flex items-center justify-between flex-wrap gap-2 max-w-full" style={{ backgroundColor: '#0A0A0A' }}>
           <div className="flex items-center gap-4">
             <button className="text-white/60 hover:text-white text-sm flex items-center gap-1.5">
               <span className="text-white/40">New Folder</span>
@@ -637,7 +637,7 @@ export default function Dashboard() {
         <div className="flex-1 flex">
           {/* Video Player Area */}
           <main className="flex-1 p-6 flex flex-col">
-            <div className="relative flex-1 rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="video-workspace">
+            <div className="relative flex-1 rounded-2xl overflow-x-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="video-workspace">
               {!videoFile ? (
                 <div className="flex flex-col lg:flex-row items-center gap-12 p-12">
                   <div className="text-center lg:text-left max-w-xs">
@@ -806,10 +806,10 @@ export default function Dashboard() {
                 <h3 className="text-white font-bold text-lg">Your Videos</h3>
                 <span className="text-xs text-white/40 font-mono">{videos.length} {videos.length === 1 ? 'video' : 'videos'}</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-1 lg:grid-cols-2 lg:grid-cols-1 lg:grid-cols-3 gap-4">
                 {videos.map((video) => (
                   <div key={video.video_id} className="rounded-xl border border-white/10 p-4 bg-black/30 hover:border-[#FF2E63]/50 transition-colors">
-                    <div className="relative h-32 rounded-lg overflow-hidden bg-white/10 mb-3 cursor-pointer" onClick={() => handleLibraryVideoClick(video)}>
+                    <div className="relative h-32 rounded-lg overflow-x-hidden bg-white/10 mb-3 cursor-pointer" onClick={() => handleLibraryVideoClick(video)}>
                       {videoThumbnails[video.video_id] ? (
                         <img
                           src={videoThumbnails[video.video_id]}
@@ -928,7 +928,7 @@ export default function Dashboard() {
                   </div>
                   <div className="text-xs text-white/60 mt-1">Canonical ID recovery for CanSat jitter</div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
                   <div className="p-3 rounded-lg bg-white/5">
                     <div className="text-white/40 text-[10px] font-mono tracking-widest">LOW THRESH</div>
                     <div className="text-white text-xs font-mono mt-1">0.10</div>
@@ -997,7 +997,7 @@ export default function Dashboard() {
 
 
                 {/* Charts */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="grid grid-cols-1 md:grid-cols-1 lg:grid-cols-2 gap-5">
                   <div className="p-5 rounded-xl border border-white/10 bg-white/[0.02]">
                     <div className="text-xs font-mono tracking-widest text-[#FF2E63] mb-1">// JITTER</div>
                     <h4 className="text-white font-bold mb-3">Frame Displacement (px)</h4>
@@ -1136,7 +1136,7 @@ export default function Dashboard() {
                 Export current video: <span className="font-mono text-white">{typeof videoFile === 'string' ? videoFile : videoFile?.name || videoId}</span>
               </DialogDescription>
             </DialogHeader>
-            <div className="mt-6 grid grid-cols-5 gap-2">
+            <div className="mt-6 grid grid-cols-1 lg:grid-cols-5 gap-2">
               {['mp4', 'mov', 'avi', 'webm', 'mkv'].map((fmt) => (
                 <button
                   key={fmt}
@@ -1270,7 +1270,7 @@ export default function Dashboard() {
                 <span className="text-[11px] font-mono text-white/60">ID Lock</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-1 lg:grid-cols-2 gap-3">
                 <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[10px] font-mono text-white/40 tracking-widest">CONF</span>
@@ -1307,7 +1307,7 @@ export default function Dashboard() {
                     <span>{trackingStatus?.stage || 'TRACKING'}</span>
                     <span>{Math.round(trackingProgress)}%</span>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-x-hidden">
                     <div
                       className="h-full transition-all"
                       style={{
