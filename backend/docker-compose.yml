@@ -13,3 +13,11 @@ services:
       - ./uploads:/app/uploads
       - ./outputs:/app/outputs
     restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: ltous-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://ltous-backend:8000
+    depends_on:
+      - ltous-backend
