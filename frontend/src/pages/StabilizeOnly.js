@@ -20,10 +20,14 @@ const ALGORITHMS = [
 
 const EXPORT_FORMATS = ['mp4', 'mov', 'avi', 'webm', 'mkv'];
 
+const PS_KEY = 'ltous_stabilize_state';
+const readPS = () => { try { return JSON.parse(sessionStorage.getItem(PS_KEY) || 'null'); } catch (_) { return null; } };
+const writePS = (patch) => { try { sessionStorage.setItem(PS_KEY, JSON.stringify({ ...(readPS() || {}), ...patch })); } catch (_) {} };
+
 export default function StabilizeOnly() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const videoId = params.get('video');
+  const videoId = params.get('video') || readPS()?.videoId || null;
   const { user } = useAuth();
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const inputVideoRef = useRef(null);
@@ -38,8 +42,8 @@ export default function StabilizeOnly() {
     Promise.all([a.play().then(()=>1).catch(()=>0), b.play().then(()=>1).catch(()=>0)]).then(r=>setIsComparing(r.some(Boolean)));
   };
 
-  const [algorithm, setAlgorithm] = useState('blue_guard');
-  const [strength, setStrength] = useState([0.8]);
+  const [algorithm, setAlgorithm] = useState(() => readPS()?.algorithm || 'blue_guard');
+  const [strength, setStrength] = useState(() => Array.isArray(readPS()?.strength) ? readPS().strength : [0.8]);
   const [frameRange, setFrameRange] = useState([0, 600]);
   const [currentFrame, setCurrentFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -115,6 +119,13 @@ export default function StabilizeOnly() {
       const { data } = await axios.get(`${API}/videos`, { withCredentials: true });
       const video = (data.videos || []).find(v => v.video_id === videoId);
       setVideoInfo(video);
+      if (video) {
+        writePS({ videoId: video.video_id });
+        if (video.stabilized_path) {
+          setStabilizedVideo((prev) => prev || { video_id: video.video_id, filename: video.stabilized_filename || video.filename, path: video.stabilized_path });
+          setProgress(100);
+        }
+      }
     } catch (_) {
       // Video may not be in list yet, that's ok
     }
@@ -125,6 +136,25 @@ export default function StabilizeOnly() {
     if (!videoId || !user) return;
     loadVideoInfo();
   // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoId, user]);
+
+  useEffect(() => { if (videoId) writePS({ videoId }); }, [videoId]);
+  useEffect(() => { writePS({ algorithm, strength }); }, [algorithm, strength]);
+  useEffect(() => {
+    if (!videoId || !user) return;
+    let cancelled = false;
+    setStabilizedVideo(null); setStabilizeStatus(null); setProgress(0); setIsComparing(false);
+    axios.get(`${API}/stabilize/${videoId}/status`, { withCredentials: true }).then(({ data }) => {
+      if (cancelled) return;
+      if (data?.status === 'completed' && data?.stabilized_path) {
+        setStabilizeStatus(data);
+        setStabilizedVideo({ video_id: videoId, filename: data.stabilized_filename, path: data.stabilized_path });
+        setProgress(100); setVideoKey((k) => k + 1);
+      } else if (data?.status === 'processing') {
+        setStabilizeStatus(data); setProcessing(true);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
   }, [videoId, user]);
 
   useEffect(() => {
@@ -146,6 +176,7 @@ export default function StabilizeOnly() {
       const updatedVideos = await loadVideos();
       const newVideo = updatedVideos.find(v => v.filename === file.name);
       if (newVideo) {
+        writePS({ videoId: newVideo.video_id });
         navigate(`/stabilize?video=${newVideo.video_id}`);
       }
     } catch (err) {
@@ -365,8 +396,8 @@ export default function StabilizeOnly() {
           <div className="relative flex-1 min-h-[180px] rounded-2xl overflow-hidden border border-white/5 bg-black flex items-center justify-center" data-testid="stabilize-preview">
             {videoInfo ? (
               <div className="absolute inset-0 z-30 flex flex-col bg-black min-h-0"><div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/15 bg-black"><div className="relative min-h-0 min-w-0 bg-black flex items-center justify-center overflow-hidden"><span className="pointer-events-none absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold text-white/90 uppercase">Input Video</span><video
- key={videoKey}
- src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`}
+ key={videoId}
+ src={`${API}/videos/${videoId}/stream?variant=original`}
  
  controls preload="metadata" className="w-full h-full object-contain bg-black" ref={inputVideoRef} onEnded={()=>setIsComparing(false)} onPause={()=>setIsComparing(false)} /></div><div className="relative min-h-0 min-w-0 bg-black flex items-center justify-center overflow-hidden"><span className="pointer-events-none absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-semibold text-[#FF6A2C] uppercase">Output Video</span>{Boolean(stabilizedVideo) ? (<video ref={outputVideoRef} src={`${API}/videos/${videoId}/stream?variant=${stabilizedVideo ? 'stabilized' : 'original'}&t=${videoKey}`} controls preload="metadata" onEnded={()=>setIsComparing(false)} onPause={()=>setIsComparing(false)} className="w-full h-full object-contain bg-black" />) : (<div className="text-center px-4 text-xs text-white/40">Output video will appear here after processing</div>)}</div></div><div className="shrink-0 px-3 py-1.5 bg-[#0A0A0A] border-t border-white/10 flex items-center justify-between gap-2"><span className="text-[11px] font-mono text-white/50 truncate">Side-by-Side Comparison</span><div className="flex items-center gap-2 shrink-0"><button type="button" data-testid="compare-restart-button" disabled={!(Boolean(stabilizedVideo))} onClick={()=>syncPlay(true)} className="px-2.5 py-1 rounded-md border border-white/15 text-[11px] font-semibold text-white/80 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed">Restart Both</button><button type="button" data-testid="compare-play-button" disabled={!(Boolean(stabilizedVideo))} onClick={()=>syncPlay(false)} className="px-3 py-1 rounded-md bg-[#FF2E63] hover:bg-[#FF2E63]/90 text-[11px] font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed">{isComparing ? "Pause Both" : "Compare / Play Both"}</button></div></div></div>
             ) : (
