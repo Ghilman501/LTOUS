@@ -1,0 +1,15 @@
+services:
+  ltous-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ltous-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./LTOUS.db:/app/LTOUS.db
+      - ./uploads:/app/uploads
+      - ./outputs:/app/outputs
+    restart: unless-stopped
